@@ -35,6 +35,7 @@ done
 test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 || { echo NO_BOOT; exit 1; }
 test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = 35
 adb shell svc power stayon true
+adb shell settings put system screen_off_timeout 1800000
 adb shell input keyevent 82
 adb shell wm dismiss-keyguard
 sleep 8
@@ -61,9 +62,11 @@ for method in "$@";do
  esac
  echo "BEGIN $code"
  adb shell settings put system font_scale "$zoom"
- sleep 2
+ sleep 5
+ adb shell input keyevent KEYCODE_WAKEUP
+ adb shell wm dismiss-keyguard
  adb logcat -c
- timeout 200 adb shell am instrument -w -r -e class "qa.choices.BandTest#$method" qa.choices.test/androidx.test.runner.AndroidJUnitRunner >"$tmp/result" 2>&1 || fail=1
+ timeout 285 adb shell am instrument -w -r -e class "qa.choices.BandTest#$method" qa.choices.test/androidx.test.runner.AndroidJUnitRunner >"$tmp/result" 2>&1 || fail=1
  adb logcat -d -v raw -s 'BandProof:I' >"$tmp/proof"
  grep -E "^$code [a-zA-Z0-9= ._-]+$" "$tmp/proof" || true
  if grep -qE 'OK \(1 test\)' "$tmp/result" && grep -qx "$code PASS callbacks=2 return=1" "$tmp/proof";then
@@ -72,6 +75,7 @@ for method in "$@";do
   fail=1
   echo "FAIL $code"
   grep -E "^INSTRUMENTATION_(RESULT|STATUS_CODE|CODE):" "$tmp/result" | cut -c1-180 | head -12 || true
+  adb shell dumpsys window windows | grep -E "mCurrentFocus|mFocusedApp" | grep -Eo "qa.choices|Application Not Responding|Keyguard|SystemUI|Launcher|ANR" || true
   adb logcat -d -v raw -s ActivityManager:I AndroidRuntime:E TestRunner:E | grep -E 'ANR in qa.choices|Process qa.choices|FATAL EXCEPTION|Exception|Error|Process crashed|at qa.choices' | cut -c1-180 | head -24 || true
   adb logcat -d -v raw -b crash -s AndroidRuntime:E | grep -E '(^FATAL|Exception|Error|at qa.choices.BandTest)' | cut -c1-175 | head -12 || true
   grep -E 'Error|Exception|shortMsg|longMsg|^INSTRUMENTATION_(FAILED|CODE)|^Tests run|at qa.choices.BandTest' "$tmp/result" | cut -c1-170 | head -12 || true

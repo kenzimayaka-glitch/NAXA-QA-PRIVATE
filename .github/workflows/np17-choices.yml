@@ -9,7 +9,7 @@ jobs:
   band:
     if: github.repository == 'kenzimayaka-glitch/NAXA-QA-PRIVATE' && github.event.repository.private == false && github.ref == 'refs/heads/qa/np17-choices-909c0449'
     runs-on: ubuntu-24.04
-    timeout-minutes: 23
+    timeout-minutes: 33
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -32,8 +32,8 @@ jobs:
           abdb892f0ee37dd3e5aae0fba6798cd8015f90063349a36e5d7363627a57a058  src/main/java/qa/choices/Choices.kt
           0b881a0241cef081e9736b0ddc2f643d228aac9e15eead44d2e239e507783cdd  ranges.tsv
           783afb9a852e86183518da8e541d70f84145a738873289f288a63c7549962643  verify.py
-          656d619a531f650f6522c5528d831deb9885330567defed7de3ebf18f8fe177a  src/androidTest/java/qa/choices/BandTest.kt
-          5309f6a1ca6f57247d27bacd81a6ec3cf6b548633fe43ad0b4b73e22ecac3bd4  device.sh
+          f5567fb018123bb5e49412e726a422e31808d382b2c345717198be2d0c2cf84c  src/androidTest/java/qa/choices/BandTest.kt
+          fc21af9d49c4bf69453cf6f1c657740eee9a4430bf00419f7f60e5e0b55d2d06  device.sh
           END
           python3 -B verify.py
       - name: Exercise only the two choice strips

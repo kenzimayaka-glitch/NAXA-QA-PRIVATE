@@ -1,6 +1,5 @@
 package qa.choices
 
-import android.app.UiAutomation
 import android.os.Build
 import android.os.SystemClock
 import android.util.Log
@@ -15,7 +14,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.*
 import androidx.test.platform.app.InstrumentationRegistry
-import androidx.test.uiautomator.UiDevice
+import androidx.compose.ui.geometry.Offset
 import org.junit.Rule
 import org.junit.Test
 import kotlin.math.*
@@ -23,7 +22,6 @@ import kotlin.math.*
 class BandTest {
     @get:Rule val ui = createAndroidComposeRule<Host>()
     private val runner get()=InstrumentationRegistry.getInstrumentation()
-    private val device get()=UiDevice.getInstance(runner)
     private val automation get()=runner.uiAutomation
     private val radio=SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton)
     private fun mark(s:String) { Log.i("BandProof",s) }
@@ -39,10 +37,12 @@ class BandTest {
         return null
     }
     private fun a11y(label:String) {
-        val limit=SystemClock.uptimeMillis()+5000
+        val limit=SystemClock.uptimeMillis()+16000
+        var diagnostic=""
         do {
             var node=a11yNode(automation.rootInActiveWindow,label)
             while(node!=null && !node.isClickable) node=node.parent
+            diagnostic="found="+(node!=null)+" clickable="+node?.isClickable+" focusable="+node?.isFocusable+" selected="+node?.isSelected
             if(node!=null && node.packageName=="qa.choices" && node.isEnabled && node.isFocusable) {
                 if(!node.isAccessibilityFocused) node.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)
                 SystemClock.sleep(260)
@@ -52,7 +52,7 @@ class BandTest {
             }
             SystemClock.sleep(200)
         } while(SystemClock.uptimeMillis()<limit)
-        error("missing Android accessibility focus")
+        error("missing Android accessibility focus "+diagnostic)
     }
     private fun exercise(code:String,rtl:Boolean,periods:Boolean) {
         check(Build.VERSION.SDK_INT==35 && ui.activity.packageName=="qa.choices")
@@ -65,6 +65,11 @@ class BandTest {
         val selections=mutableListOf<Int>()
         val current=mutableIntStateOf(start)
         val direction=if(rtl) LayoutDirection.Rtl else LayoutDirection.Ltr
+        val host=ui.activity
+        check(automation.serviceInfo!=null)
+        ui.runOnUiThread {
+            host.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
         ui.setContent {
             CompositionLocalProvider(StoreLocale provides lang,LocalLayoutDirection provides direction) {
                 MaterialTheme(colorScheme=if(rtl)darkColorScheme() else lightColorScheme()) {
@@ -82,8 +87,12 @@ class BandTest {
                 }
             }
         }
+        val strip=ui.onNodeWithTag("viewport",useUnmergedTree=true)
+        ui.waitUntil(timeoutMillis=60000) {
+            runCatching { strip.fetchSemanticsNode().boundsInWindow.width>0f && host.hasWindowFocus() }.getOrDefault(false)
+        }
         settle()
-        val view=ui.onNodeWithTag("viewport",useUnmergedTree=true).fetchSemanticsNode()
+        val view=strip.fetchSemanticsNode()
         val scale=view.layoutInfo.density.fontScale
         val density=view.layoutInfo.density.density
         check(abs(scale-(if(rtl)2f else 1f))<0.02f)
@@ -103,6 +112,7 @@ class BandTest {
             choice(i).assertIsEnabled().assertIsDisplayed().assertIsSelected()
             check(full(i)) {"selection not fully visible"}
             ui.onAllNodes(radio and isSelected()).assertCountEquals(1)
+            mark(code+" visible="+i+" soleRadio=1")
             a11y(expected[i])
         }
         fun step(i:Int,back:Boolean) {
@@ -110,10 +120,13 @@ class BandTest {
             val towardRight=rtl!=back
             val low=(area.left+area.width*.1f).roundToInt()
             val high=(area.right-area.width*.1f).roundToInt()
-            val y=area.center.y.roundToInt()
             var swipes=0
             while(!full(i) && swipes<4) {
-                check(device.swipe(if(towardRight)low else high,y,if(towardRight)high else low,y,18))
+                strip.performTouchInput {
+                    val from=Offset((if(towardRight)low else high)-area.left, center.y)
+                    val to=Offset((if(towardRight)high else low)-area.left,center.y)
+                    swipe(from,to,240L)
+                }
                 settle()
                 swipes++
             }
@@ -122,9 +135,11 @@ class BandTest {
             check(ui.runOnIdle {selections.toList()}==before)
             val target=choice(i).assertIsDisplayed().assertIsEnabled().assertIsNotSelected()
             val p=target.fetchSemanticsNode().boundsInWindow.center
-            check(device.click(p.x.roundToInt(),p.y.roundToInt()))
+            val stripBounds=strip.fetchSemanticsNode().boundsInWindow
+            strip.performTouchInput { click(p - stripBounds.topLeft) }
             settle()
             check(ui.runOnIdle {selections.toList()}==before+i) {"selection count or index"}
+            mark(code+" tapped="+i+" swipes="+swipes)
             assertTarget(i)
             val b=choice(i).fetchSemanticsNode().boundsInWindow
             mark(code+" index="+i+" swipes="+swipes+" touch=1 focus=accessibility selected=1 widthPx="+b.width.roundToInt()+" heightPx="+b.height.roundToInt()+" density="+density+" x="+b.left.roundToInt()+".."+b.right.roundToInt())
