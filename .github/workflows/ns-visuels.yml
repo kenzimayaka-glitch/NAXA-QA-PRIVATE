@@ -43,7 +43,7 @@ jobs:
           if [ ! -s "$ANDROID_AVD_HOME/sample.ini" ]; then
             printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-%s\n' "$ANDROID_AVD_HOME/sample.avd" "$API" > "$ANDROID_AVD_HOME/sample.ini"
           fi
-          printf '\nhw.lcd.width=720\nhw.lcd.height=1280\nhw.lcd.density=240\nhw.keyboard=yes\n' >> "$ANDROID_AVD_HOME/sample.avd/config.ini"
+          printf '\nhw.lcd.width=480\nhw.lcd.height=854\nhw.lcd.density=240\nhw.keyboard=yes\n' >> "$ANDROID_AVD_HOME/sample.avd/config.ini"
           emulator -list-avds | grep -Fx sample
           accel=on
           if ! test -w /dev/kvm; then accel=off; export ANDROID_I_WANT_MY_TCG=yes; fi
@@ -51,7 +51,7 @@ jobs:
           emulator -avd sample -accel "$accel" -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect -memory 2048 -cores 2 -camera-back none -camera-front none >/tmp/visual-emu.log 2>&1 &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true' EXIT
-          for i in $(seq 1 200); do
+          for i in $(seq 1 120); do
             if ! kill -0 "$pid" 2>/dev/null; then grep -E 'ERROR|PANIC|FATAL' /tmp/visual-emu.log | head -5; exit 1; fi
             if [ $((i % 15)) = 0 ]; then echo "Waiting for Android: $i"; fi
             if [ "$(timeout 3 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then break; fi
@@ -67,7 +67,7 @@ jobs:
           python3 - <<'PY'
           import subprocess as sp, re, time, xml.etree.ElementTree as ET
           def shell(*args):
-              return sp.check_output(['adb','shell',*map(str,args)],timeout=45,text=True).strip()
+              return sp.check_output(['adb','shell',*map(str,args)],timeout=80,text=True).strip()
           pkg='qa.synthetic.services.visual'
           label='NAXA Services'
           assert shell('getprop','ro.kernel.qemu')=='1'
@@ -83,7 +83,7 @@ jobs:
               return list(map(int,re.findall('[0-9]+',node.attrib['bounds'])))
           def tap(node):
               a,b,c,d=bounds(node)
-              assert 0<=a<c<=720 and 0<=b<d<=1280
+              assert 0<=a<c<=480 and 0<=b<d<=854
               shell('input','tap',(a+c)//2,(b+d)//2)
           shell('input','keyevent','KEYCODE_HOME')
           time.sleep(4)
@@ -103,8 +103,9 @@ jobs:
                       time.sleep(1)
                   break
               drawer=next((n for n in nodes if n.get('content-desc') in ('All apps','Apps') and n.get('clickable')=='true'),None)
+              print("Drawer check",attempt,"launcher accessible",bool(nodes),"exact text detected",any(n.get("text")==label for n in nodes),flush=True)
               if drawer is not None: tap(drawer)
-              else: shell('input','swipe',360,1080,360,155,480)
+              else: shell('input','swipe',240,730,240,110,490)
               time.sleep(3)
           assert found, 'exact clickable launcher label and matching resumed activity required'
           print('LAUNCHER_LABEL_AND_TARGET_OK',pkg,'Harness')
