@@ -1,0 +1,119 @@
+name: Collect - recherche accueil 2e0bb471
+on:
+  push:
+    branches: ['ci/collect-home-ref-2e0bb471']
+    paths: ['.github/workflows/collect-home-ref-2e0bb471.yml']
+permissions: {}
+jobs:
+  unit:
+    if: github.repository == 'kenzimayaka-glitch/NAXA-QA-PRIVATE' && github.ref == 'refs/heads/ci/collect-home-ref-2e0bb471' && github.event.repository.private == false && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - name: Five synthetic JVM cases
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          cd "$tmp"
+          # Only the two public standalone files from the named commit, no app or test credentials.
+          cat > HomeReferenceQuery.kt <<'FILTER'
+          package cm.naxa.collect
+
+          /** Local search only. A receipt code must never become a shorter list reference. */
+          internal class HomeReferenceQuery(input: String) {
+              val text = input.takeIf { it.length <= 36 }.orEmpty()
+              val tooLong = input.length > 32
+
+              fun matches(reference: String): Boolean =
+                  !tooLong && reference.contains(text, ignoreCase = true)
+          }
+          FILTER
+          cat > HomeReferenceQueryTest.kt <<'VECTORS'
+          package cm.naxa.collect
+
+          import org.junit.Assert.assertEquals
+          import org.junit.Assert.assertFalse
+          import org.junit.Assert.assertTrue
+          import org.junit.Test
+
+          class HomeReferenceQueryTest {
+              private val code = "D1234567-ABCD-4ABC-B123-000000001234"
+              private val prefix = code.take(32)
+              private val other = "REF-SECOND"
+              private val rows = listOf(prefix, other)
+
+              @Test fun fullPastePreservesAllCharactersAndRejectsThePrefix() {
+                  assertEquals(36, code.length)
+                  val q = HomeReferenceQuery(code)
+                  assertEquals(code, q.text)
+                  assertTrue(q.tooLong)
+                  assertTrue(rows.none(q::matches))
+              }
+
+              @Test fun typingBeyondTheListLimitRemovesThePreviousMatch() {
+                  for (n in 32..36) {
+                      val value = code.take(n)
+                      val q = HomeReferenceQuery(value)
+                      assertEquals(value, q.text)
+                      assertEquals(n > 32, q.tooLong)
+                      assertEquals(n == 32, q.matches(prefix))
+                  }
+              }
+
+              @Test fun twoReceiptsWithTheSamePrefixAreNeverConflated() {
+                  val second = prefix + "5678"
+                  val queries = listOf(code, second).map(::HomeReferenceQuery)
+                  assertEquals(listOf(code, second), queries.map { it.text })
+                  assertTrue(queries.all { it.tooLong && !it.matches(prefix) })
+              }
+
+              @Test fun rejectedOverflowDoesNotTurnIntoAnEmptySearch() {
+                  val q = HomeReferenceQuery(code + "X")
+                  assertTrue(q.tooLong)
+                  assertEquals("", q.text)
+                  assertTrue(rows.none(q::matches))
+              }
+
+              @Test fun correctionAndClearingRestoreOrdinarySearch() {
+                  val bad = HomeReferenceQuery(code)
+                  assertTrue(bad.tooLong)
+                  val corrected = HomeReferenceQuery("second")
+                  assertFalse(corrected.tooLong)
+                  assertEquals(listOf(other), rows.filter(corrected::matches))
+                  assertEquals(listOf(prefix), rows.filter(HomeReferenceQuery(prefix)::matches))
+                  assertEquals(rows, rows.filter(HomeReferenceQuery("")::matches))
+              }
+          }
+          VECTORS
+          test "$(git hash-object HomeReferenceQuery.kt)" = 'b8fe2aefd0b1ea7629599074b7ef8ab0cf33cbb0'
+          test "$(git hash-object HomeReferenceQueryTest.kt)" = 'd914b5e446588b1525d2f07eabb75f5c6e9f5cd4'
+          echo 'VERIFIED 2e0bb47104b07895f3d6356b7b759dc222f9049b 2/2'
+          sha256sum *.kt
+          lib=''
+          if command -v gradle >/dev/null; then
+            lib="$(dirname "$(dirname "$(readlink -f "$(command -v gradle)")")")/lib"
+          fi
+          junit=$(find "${lib:-/usr/share/java}" -name 'junit-4.13.2.jar' -print -quit 2>/dev/null || true)
+          hamcrest=$(find "${lib:-/usr/share/java}" -name 'hamcrest-core-1.3.jar' -print -quit 2>/dev/null || true)
+          if [[ -z "$junit" || -z "$hamcrest" ]]; then
+            junit=$PWD/junit.jar
+            hamcrest=$PWD/hamcrest.jar
+            curl --fail --silent --show-error --retry 2 https://repo.maven.apache.org/maven2/junit/junit/4.13.2/junit-4.13.2.jar -o junit.jar
+            curl --fail --silent --show-error --retry 2 https://repo.maven.apache.org/maven2/org/hamcrest/hamcrest-core/1.3/hamcrest-core-1.3.jar -o hamcrest.jar
+            echo '8ac9e16d933b6fb43bc7f576336b8f4d7eb5ba12  junit.jar' | sha1sum -c -
+            echo '42a25dc3219429f0e5d060061f71acb49bf010a0  hamcrest.jar' | sha1sum -c -
+          fi
+          cp="$junit:$hamcrest"
+          if command -v kotlinc >/dev/null; then
+            kotlinc *.kt -classpath "$cp" -include-runtime -d tests.jar
+            java -cp "tests.jar:$cp" org.junit.runner.JUnitCore cm.naxa.collect.HomeReferenceQueryTest | tee junit.out
+          else
+            test -d "$lib"
+            std=$(find "$lib" -name 'kotlin-stdlib-[0-9]*.jar' -print -quit)
+            java -cp "$lib/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -classpath "$std:$cp" -d tests.jar *.kt
+            java -cp "tests.jar:$std:$cp" org.junit.runner.JUnitCore cm.naxa.collect.HomeReferenceQueryTest | tee junit.out
+          fi
+          grep -Fx 'OK (5 tests)' junit.out >/dev/null
+          echo 'COLLECT_HOME_REFERENCE=5/5 APP_CHECKOUT=0 APK=0'
