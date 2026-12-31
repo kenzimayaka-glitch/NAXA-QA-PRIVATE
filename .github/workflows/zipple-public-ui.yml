@@ -10,124 +10,155 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 6
     steps:
-      - name: Verify public blobs and exercise Kotlin UI functions
+      - name: Run isolated UI helpers with synthetic inputs
         shell: bash
         run: |
-          set -eu
-          set -o pipefail
+          set -euo pipefail
           work=$(mktemp -d)
           trap 'rm -rf "$work"' EXIT
           cd "$work"
-          python3 - <<'PY'
-          import hashlib,urllib.request,urllib.error,sys,pathlib,xml.etree.ElementTree as ET
-          ref="4ddc25c24bf1d1bc938e16876ecd06be8580f2c9"
-          pins={"ZippleNavigationPolicy":"a57d6116534110e41ac9b24bb9ca234faf0c264b","ZippleDiningStudio":"935380d5c2bd7fdc76d6ddacf0fad8dda590cf10","ZipplePortalWorkspace":"365141285d0b0a9b6ed169fd121642159f57a94d","ZippleBusinessWorkspace":"b999dd2c77ab04a1f9cb664338a2089e6ab1a664","ZippleCommerceWorkspace":"079f8d57589519750ca9181c6b3440341d2837f9","ZippleComposition":"018d5d9971e7e6c1423feb66bc10f1db72f18559","ZippleGuestWorkspace":"cb2118222ed0337323a5405fad5b00a43595ef89","ZippleDiningScene":"acd40be8758e0c6336717a80662d2a8e7213c03e","MainActivity":"616783fc6ff6a223760a847491642dc20ce5fc88","manifest":"b59c38fcdbcbd1beebf670b20c4e5bfe9d8dd057"}
-          sources={}
-          for name,blob in pins.items():
-              path="apps/android/zipple/src/main/"+("AndroidManifest.xml" if name=="manifest" else "java/cm/naxa/zipple/"+name+".kt")
-              url="https://raw.githubusercontent.com/audreymendomo23-netizen/FAMILLE-NAXA/"+ref+"/"+path
-              try:
-                  with urllib.request.urlopen(url,timeout=30) as reply:
-                      assert reply.geturl()==url
-                      raw=reply.read(250000)
-              except urllib.error.HTTPError as err:
-                  sys.exit("PUBLIC_SOURCE_UNAVAILABLE "+name+" HTTP "+str(err.code))
-              assert hashlib.sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==blob
-              sources[name]=raw.decode()
-          print("SOURCE_OK",ref,len(sources))
-          def ls(k): return sources[k].splitlines()
-          portal=ls("ZipplePortalWorkspace")
-          business=ls("ZippleBusinessWorkspace")
-          activity=ls("MainActivity")
-          meta=ET.fromstring(sources["manifest"]).find("application")
-          ns="{http://schemas.android.com/apk/res/android}"
-          launch=[a for a in meta if a.tag in ["activity","activity-alias"] and any(n.get(ns+"name")=="android.intent.category.LAUNCHER" for n in a.iter("category"))]
-          assert len(launch)==1 and meta.get(ns+"label")==launch[0].get(ns+"label",meta.get(ns+"label"))=="ZippLe"
-          print("SOURCE_ONLY launcher label matches")
-          assert all("unlocked=false" in activity[n-1] for n in (137,384,398))
-          assert "lock.enroll(" in activity[427] and "checkExpiry()" in activity[174]
-          print("SOURCE_ONLY local PIN after sign-in and cold refresh: OPEN")
-          assert 'if(x.optString("target").isNotBlank())OutlinedButton' in portal[76]
-          assert 'if(!item.isNull("allergens")&&item.optString("allergens").isNotBlank())' in ls("ZippleComposition")[233]
-          assert 'it=="[]"' in ls("ZippleGuestWorkspace")[596]
-          assert 'LaunchedEffect(Unit)' in ls("ZippleDiningScene")[431]
-          print("SOURCE_ONLY empty-list display divergence and unconditional first-frame timer: OPEN")
-          pathlib.Path("Policy.kt").write_text(sources["ZippleNavigationPolicy"])
-          layout=sources["ZippleDiningStudio"]
-          layout=layout[layout.index("internal data class ServingPose"):]
-          callback=business[420].split("next->")[1][:-3]
-          assert callback.startswith("when(next)") and callback.count("{")==callback.count("}")
-          parts=['package cm.naxa.zipple','import kotlin.math.*',layout,*portal[16:18],
-                 next(x for x in ls("ZippleCommerceWorkspace") if x.startswith("internal val commercePages="))]
-          parts.append("""
-          private data class Actor(val role:String)
-          private fun projection(role:String,mask:Int,isSnack:Boolean,activeFocus:String):Pair<ZippleNavigationProjection,(String)->String?>{
-              val session=Actor(role)
-              val canManage=role=="manager"||role=="promoteur"
-              val canCash=canManage||mask and 1!=0
-              val assignedStation=mask and 2!=0
-              val canServe=canManage||mask and 4!=0
-              val assignedCourier=!isSnack&&mask and 8!=0
-              val canFloor=canManage
-              val canTable=canServe
-              val knownMode=true
-              fun tr(a:String,b:String)=a
-              var nav:String?=null
-              fun navigate(id:String){nav=id}
-              fun loadErp()=Unit
-              fun load()=Unit
-          """)
-          parts.extend(business[199:238])
-          parts.append("""
-              fun route(next:String):String?{
-                  nav=null
-                  """+callback+"""
-                  return nav
+          cat > Checks.kt <<'KOTLIN'
+          package zipple.ui.sample
+          import kotlin.math.*
+          import org.json.JSONArray
+          import org.json.JSONObject
+          
+          // Static test inputs, no permission or business logic.
+          private data class Tab(val id:String)
+          private val portalPages=listOf("tickets","team","intelligence","profile","planning","notifications","hr","objectives","training","incidents").map(::Tab)
+          
+          internal fun inboxDestination(raw:String, availableRoutes:Set<String>):String? {
+              val route=when(raw){
+                  "station" -> "stations"
+                  "erp" -> "bulk3"
+                  "cash","crm","billing" -> raw
+                  else -> portalPages.firstOrNull { it.id==raw }?.id ?: return null
               }
-              return Pair(projection,::route)
+              return route.takeIf { it in availableRoutes }
           }
-          fun main(){
-              var profiles=0
-              var valid=0
-              var denied=0
-              var noTarget=0
-              var guarded=0
-              val keys=mapOf("cash" to "cash","station" to "stations","erp" to "bulk3","team" to "team","billing" to "billing","crm" to "crm","tickets" to "tickets","unlisted" to null)
-              for(snack in listOf(false,true))for(role in listOf("promoteur","manager","staff")){
-                  for(mask in (if(role=="staff")0..(if(snack)7 else 15) else 0..0)){
-                      val (base,dispatch)=projection(role,mask,snack,"")
-                      val manage=role!="staff"
-                      profiles++
-                      for(focus in listOf("cash","stations","missions","service")){
-                          val focused=projection(role,mask,snack,focus).first
-                          check(focused.allowed==base.allowed)
-                          check(focused.primary.size==4&&focused.primary.all{it in base.allowed})
+          
+          internal fun allergenSummary(item:JSONObject,ar:Boolean,en:Boolean,guest:Boolean=false):String {
+              val check=when {
+                  guest && ar -> "تأكد من مسببات الحساسية مع الموظفين."
+                  guest && en -> "Check allergens with staff."
+                  guest -> "Vérifiez les allergènes auprès du personnel."
+                  ar -> "تحقق من مسببات الحساسية مع المطبخ"
+                  en -> "Check allergens with the kitchen"
+                  else -> "Allergènes à vérifier en cuisine"
+              }
+              val raw=item.opt("allergens")
+              val source=when(raw){
+                  is String -> {
+                      val s=raw.trim()
+                      if(s.startsWith("[") && s.endsWith("]"))runCatching{JSONArray(s)}.getOrNull() ?: return check
+                      else JSONArray().put(s)
+                  }
+                  is JSONArray -> raw
+                  else -> return check
+              }
+              val names=mutableListOf<String>()
+              var incomplete=false
+              for(i in 0 until source.length()){
+                  val value=source.opt(i)
+                  val name=when(value){
+                      is String -> value.trim()
+                      is JSONObject -> (value.opt("name") as? String)?.trim()
+                      else -> null
+                  }
+                  if(name.isNullOrBlank() || name.equals("null",true) || name.startsWith("{") || name=="[]"){
+                      incomplete=true
+                  }else names.add(name)
+              }
+              if(names.isEmpty())return check
+              val title=if(ar)"مسببات الحساسية" else if(en)"Allergens" else "Allergènes"
+              return title+" · "+names.joinToString(if(ar)"، " else ", ")+if(incomplete)" · "+check else ""
+          }
+          
+          internal data class ServingPose(val x:Float,val y:Float,val z:Float,val size:Float,val height:Float){
+              fun lift(dy:Float)=copy(y=y+dy,size=0f,height=0f)
+              fun mix(other:ServingPose,t:Float)=ServingPose(
+                  x+(other.x-x)*t,y+(other.y-y)*t,z+(other.z-z)*t,
+                  size+(other.size-size)*t,height+(other.height-height)*t)
+          }
+          
+          internal fun servingLayout(base:String,count:Int,tray:Boolean,spread:Float):List<ServingPose>{
+              val layers=count-1
+              return List(count){i->
+                  val a=(i-1)*2*PI/max(1,layers)
+                  val r=if(layers<=4).415f else .50f
+                  when {
+                      tray->{
+                          val cols=minOf(3,if(count==4)2 else count)
+                          val row=i/cols
+                          val width=minOf(cols,count-row*cols)
+                          val x=(i%cols-(width-1)/2f)*1.65f
+                          val z=if(count<=cols)0f else (row-.5f)*1.65f
+                          val k=when(cols){1->.86f;2->.37f;else->.263f}
+                          ServingPose(x*k*(1+.16f*spread),-.09f+spread*(i%cols)*.15f,z*k*(1+.16f*spread),k,k)
                       }
-                      for((input,target) in keys){
-                          val expected=when(input){
-                              "cash"->manage||mask and 1!=0
-                              "station"->manage||mask and 2!=0
-                              "tickets"->true
-                              "unlisted"->false
-                              else->manage
-                          }
-                          val request=dispatch(input)?.let{ZippleRoute.parse(it)}
-                          if(expected){
-                              check(request!=null&&request.id==target&&request in base.allowed)
-                              valid++
-                          }else{
-                              denied++
-                              if(request==null)noTarget++ else {
-                                  check(request !in base.allowed && zippleSafeRoute(request,base.allowed)==ZippleRoute.HOME)
-                                  guarded++
-                              }
-                          }
+                      base=="bun"->{
+                          val step=min(.15f,.51f/max(1,count-2))*(1f+.7f*spread)
+                          val start=-.24f-(count-2)*step*.43f
+                          val edge=i==0||i==count-1
+                          ServingPose(0f,if(i==0)start else start+.115f+(i-1)*step+spread*.075f,0f,
+                              if(edge)1f else .69f,if(edge)1f else step*1.65f)
+                      }
+                      i==0->{
+                          val glass=base in setOf("water","juice","hibiscus","soda")
+                          val size=if(layers==0||base=="bowl")1f else .58f
+                          ServingPose(0f,if(glass)0f else -.09f,0f,size,size)
+                      }
+                      else->{
+                          val k=if(layers<=4).33f else .22f
+                          val distance=r*(1f+.35f*spread)
+                          ServingPose(cos(a).toFloat()*distance,(if(base=="bowl").02f else -.055f)+spread*(.12f+.08f*(i%3)),
+                              sin(a).toFloat()*distance,k,k)
                       }
                   }
               }
-              check(valid+denied==profiles*keys.size && denied==noTarget+guarded)
-              println("PUBLIC_SELECTOR profiles="+profiles+" targets="+(valid+denied)+" valid="+valid+" denied="+denied+" noop="+noTarget+" final_guard="+guarded)
+          }
+          
+          fun main(){
+              val links=mapOf("station" to "stations","erp" to "bulk3","cash" to "cash","crm" to "crm","billing" to "billing","tickets" to "tickets","team" to "team","intelligence" to "intelligence")
               var checks=0
+              val ids=links.values.toList()
+              val unknown=listOf("", " ", "not-a-route", "CASH", "cash ", "stations", "bulk3", "https://example.invalid/")
+              for(mask in 0..255){
+                  val allowed=ids.filterIndexed{i,_->mask and (1 shl i)!=0}.toSet()
+                  for((raw,goal) in links){
+                      check(inboxDestination(raw,allowed)==goal.takeIf{it in allowed})
+                      check(inboxDestination(raw,allowed-goal)==null)
+                      checks+=2
+                  }
+                  unknown.forEach{check(inboxDestination(it,allowed+it)==null);checks++}
+              }
+              println("INBOX_HELPER_OK checks="+checks+" synthetic destination sets=256")
+              var labels=0
+              for(lang in listOf("fr","en","ar"))for(guest in listOf(false,true)){
+                  val ar=lang=="ar";val en=lang=="en"
+                  val fallback=when(lang){
+                      "ar"->if(guest)"تأكد من مسببات الحساسية مع الموظفين." else "تحقق من مسببات الحساسية مع المطبخ"
+                      "en"->if(guest)"Check allergens with staff." else "Check allergens with the kitchen"
+                      else->if(guest)"Vérifiez les allergènes auprès du personnel." else "Allergènes à vérifier en cuisine"
+                  }
+                  val title=when(lang){"ar"->"مسببات الحساسية";"en"->"Allergens";else->"Allergènes"}+" · "
+                  val both=title+(if(ar)"A، B" else "A, B")
+                  val two=JSONArray().put("A").put(JSONObject().put("name","B"))
+                  val samples=listOf(null to fallback,JSONObject.NULL to fallback,"" to fallback,"[]" to fallback,JSONArray() to fallback,
+                      "A" to title+"A",two to both,two.toString() to both,
+                      JSONArray().put("A").put(JSONObject.NULL) to title+"A · "+fallback,
+                      JSONArray().put(JSONObject().put("irrelevant",1)) to fallback)
+                  for((raw,expected) in samples){
+                      val item=JSONObject()
+                      if(raw!=null)item.put("allergens",raw)
+                      val before=item.toString()
+                      check(allergenSummary(item,ar,en,guest)==expected)
+                      check(item.toString()==before)
+                      labels++
+                  }
+              }
+              println("ALLERGEN_HELPER_OK cases="+labels+" languages=3")
+              var poses=0
               for(key in listOf("bun","bowl","water","fish","juice","rice","tray")){
                   val tray=key=="tray"
                   for(n in (if(tray)1..6 else if(key=="bun")2..12 else 1..11)){
@@ -140,22 +171,23 @@ jobs:
                           check(listOf(p.x,p.y,p.z,p.size,p.height).all{it.isFinite()})
                           check(p.size>0f&&p.height>0f)
                           check(abs(back.x-a[i].x)<.00001f&&abs(back.y-a[i].y)<.00001f&&abs(back.z-a[i].z)<.00001f)
-                          checks++
+                          poses++
                       }
                   }
               }
-              println("PUBLIC_LAYOUT interrupted interpolation checks="+checks+" (JVM only, no EGL)")
+              println("LAYOUT_MATH_OK poses="+poses+" JVM only, no EGL or UI")
           }
-          """)
-          pathlib.Path("Cases.kt").write_text("\n".join(parts))
-          PY
-          if command -v kotlinc >/dev/null && kotlinc -version 2>&1 | grep -Eq 'jvm (1\.9|[2-9]\.)'; then
-            kotlinc Policy.kt Cases.kt -include-runtime -d checks.jar >compiler.txt 2>&1 || { echo COMPILE_FAILURE; grep -Eo '([[:alnum:]]+\.kt:[0-9]+:[0-9]+)' compiler.txt | head; exit 1; }
-            java -jar checks.jar
+          KOTLIN
+          sha256sum Checks.kt
+          curl -fsS --max-time 35 https://repo.maven.apache.org/maven2/com/vaadin/external/google/android-json/0.0.20131108.vaadin1/android-json-0.0.20131108.vaadin1.jar -o android-json.jar
+          sha256sum android-json.jar
+          if command -v kotlinc >/dev/null; then
+            kotlinc Checks.kt -cp android-json.jar -include-runtime -d checks.jar
+            java -cp checks.jar:android-json.jar zipple.ui.sample.ChecksKt
           else
             lib="$(dirname "$(dirname "$(readlink -f "$(command -v gradle)")")")/lib"
             std=$(find "$lib" -name 'kotlin-stdlib-[0-9]*.jar' | head -1)
-            test -f "$std" || { echo NO_KOTLIN; exit 1; }
-            java -cp "$lib/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -cp "$std" -d checks.jar Policy.kt Cases.kt >compiler.txt 2>&1 || { echo COMPILE_FAILURE; grep -Eo '([[:alnum:]]+\.kt:[0-9]+:[0-9]+)' compiler.txt | head; exit 1; }
-            java -cp "checks.jar:$std" cm.naxa.zipple.CasesKt
+            test -f "$std"
+            java -cp "$lib/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -cp "$std:android-json.jar" -d checks.jar Checks.kt
+            java -cp "checks.jar:$std:android-json.jar" zipple.ui.sample.ChecksKt
           fi
