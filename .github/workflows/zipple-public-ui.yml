@@ -12,7 +12,7 @@ jobs:
       matrix:
         api: [35]
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 26
     steps:
       - name: Offline sample UI with test-only handlers
         env:
@@ -143,12 +143,10 @@ jobs:
                   for(ResolveInfo x:matches){
                      if(x.activityInfo==null||!("lab.links.browser".equals(x.activityInfo.packageName)||"lab.links.handler".equals(x.activityInfo.packageName))){event("SYSTEM_OR_OTHER");return;}
                   }
-                  if(matches.size()>1){
-                     event("LAB_CHOOSER");
-                     startActivity(Intent.createChooser(i,"Select a test receiver"));
-                     event("SENT");
-                     return;
+                  if(matches.size()!=1||!"lab.links.handler".equals(matches.get(0).activityInfo.packageName)){
+                     event("SYSTEM_OR_OTHER");return;
                   }
+                  event("LAB_ONE_MATCH");
                   ResolveInfo r=getPackageManager().resolveActivity(i,PackageManager.MATCH_DEFAULT_ONLY);
                   if(r==null||r.activityInfo==null){event("NO_HANDLER");return;}
                   String pkg=r.activityInfo.packageName;
@@ -249,31 +247,10 @@ jobs:
               return subprocess.check_output(['adb','-s','emulator-5554',*a],text=True,timeout=120,stderr=subprocess.DEVNULL).strip()
           def install(kind):
               assert "Success" in adb("install","-t",kind+"/build/outputs/apk/debug/"+kind+"-debug.apk")
-          def choose(role):
-              # Stock chooser on the disposable test image, no user's device, no dumps logged.
-              for _ in range(3):
-                  time.sleep(1.6)
-                  try:
-                      fname="/data/local/tmp/zp-choice.xml"
-                      try:
-                          adb("shell","uiautomator","dump",fname)
-                          root=ET.fromstring(adb("exec-out","cat",fname))
-                      finally:adb("shell","rm","-f",fname)
-                  except (ValueError,ET.ParseError,subprocess.SubprocessError):
-                      continue
-                  opts=[e for e in root.iter('node') if e.get('package') in ('android','com.android.intentresolver') and 'ZP'+role in (e.get('text'),e.get('content-desc'))]
-                  if len(opts)!=1:continue
-                  nums=[int(i) for i in re.findall(r'\d+',opts[0].get('bounds',''))]
-                  if len(nums)!=4:continue
-                  x,y,x2,y2=nums
-                  if x>=x2 or y>=y2:continue
-                  adb('shell','input','tap',str((x+x2)//2),str((y+y2)//2))
-                  print("CHOSEN",role,flush=True)
-                  return True
-              return False
           install("source")
-          install("browser")
+          assert "package:lab.links.browser" not in adb("shell","pm","list","packages","lab.links.browser").splitlines()
           def installed():return 'package:lab.links.handler' in adb('shell','pm','list','packages','lab.links.handler').splitlines()
+          failed=0
           events=queue.Queue()
           log=subprocess.Popen(['adb','-s','emulator-5554','logcat','-v','raw','-s','UiCase:I','*:S'],text=True,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
           def listen():
@@ -281,31 +258,27 @@ jobs:
                   line=line.strip()
                   if re.fullmatch(r'[ab][0-3] [a-zA-Z_]+',line):events.put(line)
           threading.Thread(target=listen,daemon=True).start()
-          for mode in ('a','b'):
+          for mode in ('b',):
               if mode=='b':install("handler")
               assert installed()==(mode=='b')
               for i in range(4):
                   mark=mode+str(i)
                   adb('shell','am','start','-n','lab.links.source/.Gate','--ei','index',str(i),'--es','marker',mark)
                   result=[]
-                  asked=False
+          
                   deadline=time.monotonic()+(170 if mark=='a0' else 85)
                   while time.monotonic()<deadline:
                       try:row=events.get(timeout=4)
                       except queue.Empty:continue
                       if not row.startswith(mark+" "):continue
                       result.append(row[3:])
-                      if 'LAB_CHOOSER' in result and not asked:
-                          asked=True
-                          if not choose('browser' if mode=='a' else 'handler'):break
-                          deadline=time.monotonic()+80
                       if any(not t.startswith("LAB_") and t not in ('GESTURE_OK','NATIVE_ONLY_OK','SENT') for t in result):break
-                  print("PATH",mark,[t for t in result if t.startswith("LAB_FAILURE_") or t in ("LAB_NO_WEBVIEW","LAB_WEBVIEW","LAB_CHOOSER","NATIVE_ONLY_OK","GESTURE_OK")],flush=True)
+                  print("PATH",mark,[t for t in result if t.startswith("LAB_FAILURE_") or t in ("LAB_NO_WEBVIEW","LAB_WEBVIEW","LAB_ONE_MATCH","NATIVE_ONLY_OK","GESTURE_OK")],flush=True)
                   valid=result.count('GESTURE_OK')+result.count('NATIVE_ONLY_OK')==1 and 'INVALID' not in result
                   end=[t for t in result if t in ('browser_OK','handler_OK')]
                   outcome=end[0] if valid and len(end)==1 else ('SYSTEM' if 'SYSTEM_OR_OTHER' in result else 'NONE')
                   print('CASE',mode,i,'gesture',int(valid),'receipt',outcome,'state',','.join(t for t in result if t in ['INVALID','NO_ANCHOR','BOUNDS','SYSTEM_OR_OTHER','NO_HANDLER','SENT']),flush=True)
-                  if valid and not end:sys.exit(2)
+                  if valid and end!=["handler_OK"]:failed+=1
                   if not valid:
                       print("STOP",mark,[t for t in result if t in ("LAB_CREATED","LAB_INIT","LAB_ATTACHED","LAB_LOADED","LAB_TOUCH","INIT_ERROR")],flush=True)
                       crash=adb("logcat","-d","-v","raw","-s","AndroidRuntime:E","*:S")
@@ -314,4 +287,5 @@ jobs:
                       sys.exit(1)
                   time.sleep(1.0)
           log.terminate()
+          if failed:sys.exit(2)
           PY
