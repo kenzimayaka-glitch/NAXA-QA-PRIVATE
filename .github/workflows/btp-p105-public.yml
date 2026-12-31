@@ -1,0 +1,49 @@
+name: BTP · contrôle public ciblé
+on:
+  push:
+    branches: [qa/btp-p105-public-80746495]
+    paths: ['.github/workflows/btp-p105-public.yml']
+permissions: {}
+jobs:
+  verification:
+    if: github.repository == 'kenzimayaka-glitch/NAXA-QA-PRIVATE' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - name: Métadonnées OCI publiques uniquement
+        shell: python
+        run: |
+          import hashlib, json, subprocess, sys
+          repo="docker.io/supabase/gotrue"
+          expected="sha256:6a916b47af0386b7e0152ca84f3d45d050bf056e449a75a5460b48742fd67822"
+          def inspect(ref,*flags):
+              p=subprocess.run(["docker","buildx","imagetools","inspect",repo+ref,*flags],capture_output=True,timeout=90)
+              if p.returncode:
+                  why=next((x for x in ["401","403","404","422","429","timeout","denied","not found","unsupported"] if x in p.stderr.decode(errors="replace").lower()),"registry")
+                  sys.exit("BTP_STOP "+why)
+              return p.stdout
+          def raw(ref,pin):
+              data=inspect(ref,"--raw")
+              digest=lambda x: "sha256:"+hashlib.sha256(x).hexdigest()
+              if digest(data)!=pin and data.endswith(b"\n"): data=data[:-1]
+              if digest(data)!=pin: sys.exit("BTP_STOP digest_mismatch")
+              return json.loads(data)
+          idx=raw(":v2.177.0",expected)
+          if "manifests" in idx:
+              matches=[p["digest"] for p in idx["manifests"] if p["platform"]["os"]=="linux" and p["platform"]["architecture"]=="amd64"]
+              assert len(matches)==1
+              child=matches[0]
+              print("BTP_INDEX",expected)
+              doc=raw("@"+child,child)
+          else:
+              child=expected
+              doc=idx
+          assert doc["schemaVersion"]==2 and len(doc["layers"])>0
+          print("BTP_AMD64_DESCRIPTOR",child)
+          print("BTP_CONFIG_DESCRIPTOR",doc["config"]["digest"])
+          config=json.loads(inspect("@"+child,"--format","{{json .Image}}"))
+          assert config["os"]=="linux" and config["architecture"]=="amd64"
+          user=config["config"].get("User","")
+          import re
+          assert re.fullmatch("[A-Za-z0-9_.:-]*",user)
+          print("BTP_OCI_VERIFIED",child,len(doc["layers"]),sum(x["size"] for x in doc["layers"]),"USER",user or "image-default")
