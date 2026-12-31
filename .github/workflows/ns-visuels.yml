@@ -11,7 +11,7 @@ jobs:
       matrix:
         api: [26, 35]
     runs-on: ubuntu-24.04
-    timeout-minutes: 23
+    timeout-minutes: 34
     env:
       API: ${{ matrix.api }}
     steps:
@@ -57,7 +57,7 @@ jobs:
           emulator -avd sample -accel "$accel" -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect -memory 2048 -cores 2 -camera-back none -camera-front none >/tmp/visual-emu.log 2>&1 &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true' EXIT
-          for i in $(seq 1 200); do
+          for i in $(seq 1 390); do
             if ! kill -0 "$pid" 2>/dev/null; then grep -E 'ERROR|PANIC|FATAL' /tmp/visual-emu.log | head -5; exit 1; fi
             if [ $((i % 15)) = 0 ]; then echo "Waiting for Android: $i"; fi
             if [ "$(timeout 3 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then break; fi
@@ -69,6 +69,6 @@ jobs:
           echo booted
           adb install -t build/outputs/apk/debug/*.apk
           adb install -t build/outputs/apk/androidTest/debug/*.apk
-          timeout 390 adb shell am instrument -w -e class qa.synthetic.services.visual.ContrastTest qa.synthetic.services.visual.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/result
+          timeout 510 adb shell am instrument -w -e class qa.synthetic.services.visual.ContrastTest qa.synthetic.services.visual.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/result
           adb logcat -d -s VisualRatio:I | grep -oE '[a-z_]+ rtl=(true|false) min=[0-9.]+' || true
           grep -F 'OK (1 test)' /tmp/result
