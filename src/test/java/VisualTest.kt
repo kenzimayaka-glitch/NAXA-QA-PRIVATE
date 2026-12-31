@@ -45,8 +45,9 @@ class VisualTest {
         check(expected.width==1672 && expected.height==941)
         rule.runOnIdle { key=k }
         node.assertIsDisplayed().assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ContentDescription))
+        var first=true
         rule.waitUntil(10000) {
-            val img=node.captureToImage()
+            val img=node.drawMounted(rule)
             val map=img.toPixelMap()
             val s=max(img.width/1672f,img.height/941f)
             var delta=0.0
@@ -56,6 +57,7 @@ class VisualTest {
                 val got=map[x,y].toArgb()
                 for(sh in listOf(0,8,16)) delta+=abs(((got ushr sh) and 255)-((src ushr sh) and 255)*175.0/255)
             }
+            if(first) {println("first preview profile=$k error="+(delta/(63*3))+" center="+map[img.width/2,img.height/2].toArgb()); first=false}
             delta/(63*3)<14
         }
         expected.recycle()

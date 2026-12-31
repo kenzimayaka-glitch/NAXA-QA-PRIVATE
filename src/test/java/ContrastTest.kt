@@ -43,8 +43,9 @@ class ContrastTest {
         val origin=(mark.top-box.top-padding).coerceAtLeast(0f)
         val ref=requireNotNull(rule.activity.assets.open(commercialPhotoPaths(profile).first()).use { android.graphics.BitmapFactory.decodeStream(it) })
         var painted:ImageBitmap?=null
+        var first=true
         rule.waitUntil(30000) {
-          val image=card.captureToImage()
+          val image=card.drawMounted(rule)
           val p=image.toPixelMap()
           // Three clean, horizontal sample bands above all text. Require colour
           // variation within each row and a match against this exact decoded photo.
@@ -69,6 +70,7 @@ class ContrastTest {
             }
             if(colors.size<6)valid=false
           }
+          if(first){println("first card profile=$profile error="+(error/n)+" varied="+valid); first=false}
           if(valid && error/n<16.0){
             painted=image
             true
