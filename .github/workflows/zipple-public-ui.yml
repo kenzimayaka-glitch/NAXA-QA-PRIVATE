@@ -1,4 +1,4 @@
-name: ZippLe Android link routing
+name: ZippLe Android preview lifecycle
 on:
   push:
     branches: ['qa/zipple-ui-public-4ddc25c2']
@@ -12,9 +12,9 @@ jobs:
       matrix:
         api: [26, 35]
     runs-on: ubuntu-24.04
-    timeout-minutes: 26
+    timeout-minutes: 23
     steps:
-      - name: Offline sample UI with test-only handlers
+      - name: Run isolated Compose preview on a blank GLES surface
         env:
           API: ${{ matrix.api }}
         shell: bash
@@ -45,182 +45,232 @@ jobs:
           adb start-server
           emulator -avd zplab -accel "$accel" -port 5554 -no-window -gpu swiftshader_indirect -no-boot-anim -no-snapshot -noaudio -no-metrics -memory 2400 -cores 2 -skin 540x960 -camera-back none -camera-front none > emulator.log 2>&1 &
           avdpid=$!
-          mkdir -p source/src/main/assets
-          cat > links.tsx <<'TS'
-          import React,{useState} from 'react'
-          import {renderToStaticMarkup} from 'react-dom/server'
-          const brands={facebook:"Facebook",instagram:"Instagram",tiktok:"TikTok",whatsapp:"WhatsApp"}
-          const officialMarks:Readonly<Partial<Record<string,string>>> = Object.freeze({})
-          const names:Record<string,string>=brands
-          function BrandLabel({network,fallback}:{network:string,fallback:string}){
-           const [broken,hide]=useState(false)
-           const src=officialMarks[network]
-           return src&&!broken?<img src={src} width="24" height="24" alt="" aria-hidden="true"
-             onError={()=>hide(true)}/>:<bdi>{fallback}</bdi>
+          mkdir -p scene/src/main/java
+          cat >scene/src/main/java/Sample.kt <<'KT'
+          package lab.scene
+          
+          import android.content.Context
+          import android.content.Intent
+          import android.opengl.GLSurfaceView
+          import android.opengl.GLES20
+          import android.os.Bundle
+          import android.util.Log
+          import androidx.activity.ComponentActivity
+          import androidx.activity.compose.setContent
+          import androidx.compose.runtime.*
+          import androidx.compose.ui.viewinterop.AndroidView
+          import androidx.compose.ui.platform.LocalContext
+          import androidx.lifecycle.findViewTreeLifecycleOwner
+          import javax.microedition.khronos.egl.EGLConfig
+          import javax.microedition.khronos.opengles.GL10
+          
+          private fun report(msg:String)=Log.i("FrameUiLab",msg)
+          private object Probe {
+              @Volatile var allow=false
+              @Volatile var surfaces=0
+              @Volatile var frames=0
           }
-          function Links(){
-           const t=(fr:string,eng:string,ar:string)=>fr
-           const profiles:Record<string,string>=Object.fromEntries(Object.keys(brands).map(k=>[k,"https://"+k+".example.invalid/ui/demo"]))
-           const socials=Object.keys(profiles).filter(k=>k!=="whatsapp")
-           const invite=t("Voir l’invitation au groupe WhatsApp","View the WhatsApp group invitation","عرض دعوة مجموعة WhatsApp")
-           return <section>
-             {socials.length>0&&<nav aria-label={t("Suivez-nous","Follow us","تابعونا")}
-               style={{display:"flex",flexWrap:"wrap",alignItems:"center",gap:"0.75rem",width:"100%"}}>
-              <strong style={{flexBasis:"100%"}}>{t("Suivez-nous","Follow us","تابعونا")}</strong>
-              {socials.map(k=><a key={k} style={{padding:"12px",justifyContent:"center",minWidth:"48px"}} href={profiles[k]} rel="noopener noreferrer nofollow" referrerPolicy="no-referrer" target="_blank"
-                aria-label={t("Ouvrir la page "+names[k],"Open "+names[k]+" profile","فتح صفحة "+names[k])}>
-                <BrandLabel network={k} fallback={names[k]}/></a>)}
-             </nav>}
-             {profiles.whatsapp&&<div style={{minWidth:0,maxWidth:"100%"}}>
-              <a href={profiles.whatsapp} target="_blank" rel="noopener noreferrer nofollow" referrerPolicy="no-referrer"
-                 aria-label={invite} aria-describedby="zp-wa-choice"><BrandLabel network="whatsapp" fallback={invite}/></a>
-              <p id="zp-wa-choice">{t("Vous décidez dans WhatsApp si vous rejoignez le groupe. Les membres pourront alors voir votre numéro.",
-                "You decide in WhatsApp whether to join. Group members may then see your phone number.",
-                "تختار داخل WhatsApp ما إذا كنت تريد الانضمام. عند الانضمام قد يظهر رقم هاتفك لأعضاء المجموعة.")}</p>
-             </div>}
-           </section>
+          class Cover:android.app.Activity(){
+              override fun onCreate(savedInstanceState:Bundle?){
+                  super.onCreate(savedInstanceState)
+                  val duration=if(intent.getBooleanExtra("long",false))16500L else 1500L
+                  window.decorView.postDelayed({Probe.allow=true;finish()},duration)
+              }
           }
-          const html=renderToStaticMarkup(<Links/>)
-          if((html.match(/<a /g)||[]).length!==4)throw Error("links")
-          console.log('<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src \'none\';style-src \'unsafe-inline\'"></head><body>'+html+'</body></html>')
-          TS
-          npm install --no-save --no-fund --no-audit --ignore-scripts react@18.3.1 react-dom@18.3.1 esbuild@0.25.12 >/dev/null
-          node_modules/.bin/esbuild links.tsx --platform=node --format=cjs --outfile=links.cjs
-          node links.cjs >source/src/main/assets/links.html
-          sha256sum links.tsx source/src/main/assets/links.html
+          class Sample:ComponentActivity(){
+              override fun onCreate(state:Bundle?){
+                  super.onCreate(state)
+                  setContent { Lab() }
+              }
+          }
+          private class DishFrame
+          private class DishRenderer(start:DishFrame,private val firstFrame:(Long)->Unit,private val fail:()->Unit):GLSurfaceView.Renderer {
+              private var pending=true
+              // Called through queueEvent on the GL thread only.
+              private var cycle=0L
+              fun requireVisibleFrame(next:Long){
+                  cycle=next
+                  pending=true
+              }
+              override fun onSurfaceCreated(gl:GL10?,config:EGLConfig?){
+                  pending=true
+                  Probe.surfaces++
+              }
+              override fun onSurfaceChanged(gl:GL10?,width:Int,height:Int){GLES20.glViewport(0,0,width,height)}
+              override fun onDrawFrame(gl:GL10?){
+                  GLES20.glClearColor(0.08f,0.16f,0.30f,1f)
+                  GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+                  val visible=Probe.allow
+                  if(GLES20.glGetError()!=GLES20.GL_NO_ERROR){fail()}
+                  else if(pending&&visible){
+                      pending=false
+                      Probe.frames++
+                      firstFrame(cycle)
+                  }
+              }
+          }
+          private class DishView(ctx:Context,mesh:DishFrame,firstFrame:()->Unit,fail:()->Unit):GLSurfaceView(ctx){
+              private var cycle=0L
+              private val scene=DishRenderer(mesh,{rendered->
+                  post{if(rendered==cycle)firstFrame()}
+              }){post{fail()}}
+              fun pausePreview(){
+                  cycle++
+                  onPause()
+              }
+              fun resumePreview(){
+                  val next=++cycle
+                  queueEvent{scene.requireVisibleFrame(next)}
+                  onResume()
+                  requestRender()
+              }
+              init{
+                  setEGLContextClientVersion(2)
+                  setRenderer(scene)
+                  renderMode=RENDERMODE_WHEN_DIRTY
+              }
+          }
+          @Composable private fun Lab(){
+              val ctx=LocalContext.current
+              val owner=androidx.compose.ui.platform.LocalView.current.findViewTreeLifecycleOwner()
+                  ?: ctx as? androidx.lifecycle.LifecycleOwner
+              val ready=remember{DishFrame()}
+              var stage by remember{mutableIntStateOf(0)}
+              var seenPause by remember{mutableStateOf(false)}
+              var prior by remember{mutableIntStateOf(0)}
+              var previousFrames by remember{mutableIntStateOf(0)}
+              var previousSurfaces by remember{mutableIntStateOf(0)}
+              var failed by remember{mutableStateOf(false)}
+              var drawn by remember{mutableStateOf(false)}
+              var view by remember{mutableStateOf<DishView?>(null)}
+                  val lifecycle=owner?.lifecycle
+                  var active by remember(lifecycle){mutableStateOf(false)}
+                  var attempt by remember{mutableLongStateOf(0L)}
+                  DisposableEffect(view,lifecycle,failed){
+                      val surface=view.takeUnless{failed}
+                      fun pause(){
+                          active=false
+                          drawn=false
+                          surface?.pausePreview()
+                      }
+                      fun resume(){
+                          attempt++
+                          drawn=false
+                          active=true
+                          surface?.resumePreview()
+                      }
+                      val observer=androidx.lifecycle.LifecycleEventObserver{_,event->
+                          when(event){
+                              androidx.lifecycle.Lifecycle.Event.ON_PAUSE->pause()
+                              androidx.lifecycle.Lifecycle.Event.ON_RESUME->resume()
+                              else->Unit
+                          }
+                      }
+                      if(lifecycle!=null){
+                          lifecycle.addObserver(observer)
+                          if(!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)){
+                              pause()
+                          }
+                      }else if(!failed)failed=true
+                      onDispose{lifecycle?.removeObserver(observer)}
+                  }
+                  LaunchedEffect(active,attempt,drawn,failed){
+                      if(!active||drawn||failed)return@LaunchedEffect
+                      val expected=attempt
+                      kotlinx.coroutines.delay(15000)
+                      if(active&&attempt==expected&&!drawn&&!failed){
+                          failed=true
+                          view=null
+                      }
+                  }
+              if(!failed){
+                                      AndroidView(factory={c->DishView(c,ready,{if(active&&!failed)drawn=true}){failed=true}.also{view=it}},
+                          update={})
+              }
+              DisposableEffect(lifecycle){
+                  val audit=androidx.lifecycle.LifecycleEventObserver{_,e->
+                      if(e==androidx.lifecycle.Lifecycle.Event.ON_STOP && stage in 1..2 && !active && !drawn){
+                          seenPause=true
+                          report("STOPPED "+stage)
+                      }
+                  }
+                  lifecycle?.addObserver(audit)
+                  onDispose{lifecycle?.removeObserver(audit)}
+              }
+              LaunchedEffect(stage,active,drawn,attempt,failed,view,seenPause){
+                  if(failed){report("FAIL_TIMER_OR_SURFACE");return@LaunchedEffect}
+                  if(stage==0 && active && view!=null){
+                      kotlinx.coroutines.delay(750)
+                      if(drawn)return@LaunchedEffect
+                      prior=attempt.toInt()
+                      stage=1
+                      ctx.startActivity(Intent(ctx,Cover::class.java).putExtra("long",true))
+                  }else if((stage==1||stage==2)&&!active&&!drawn){
+                      seenPause=true
+                      report("PAUSED "+stage)
+                  }else if((stage==1||stage==2)&&active&&drawn&&seenPause&&attempt>prior&&Probe.frames>previousFrames){
+                      report("RESUMED "+stage+" surfaces="+Probe.surfaces+" frames="+Probe.frames)
+                      if(stage==1){
+                          previousFrames=Probe.frames
+                          previousSurfaces=Probe.surfaces
+                          prior=attempt.toInt()
+                          seenPause=false
+                          stage=2
+                          ctx.startActivity(Intent(ctx,Cover::class.java))
+                      }else{
+                          stage=3
+                          report(if(Probe.surfaces>previousSurfaces)"PASS_NEW_SURFACE" else "PASS_REUSED_SURFACE")
+                      }
+                  }
+              }
+          }
+          
+          KT
+          sha256sum scene/src/main/java/Sample.kt
           cat >settings.gradle <<'GR'
           pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
           dependencyResolutionManagement { repositories { google(); mavenCentral() } }
-          rootProject.name='FictitiousLinks'
-          include ':source',':browser',':handler'
+          rootProject.name='SampleScene'
+          include ':scene'
           GR
-          cat >build.gradle <<'GR'
-          plugins { id 'com.android.application' version '8.7.3' apply false }
-          subprojects {
-            apply plugin:'com.android.application'
-            def key=project.name
-            android {
-              namespace "lab.links.$key"
-              compileSdk 35
-              defaultConfig { applicationId "lab.links.$key"; minSdk 26; targetSdk 35; versionCode 1; versionName "lab" }
-            }
+          cat >gradle.properties <<'PROP'
+          android.useAndroidX=true
+          org.gradle.jvmargs=-Xmx2200m
+          kotlin.compiler.execution.strategy=in-process
+          PROP
+          cat >scene/build.gradle <<'GR'
+          plugins {
+           id 'com.android.application' version '8.7.3'
+           id 'org.jetbrains.kotlin.android' version '2.0.21'
+           id 'org.jetbrains.kotlin.plugin.compose' version '2.0.21'
+          }
+          android {
+           namespace "lab.scene"
+           compileSdk 35
+           defaultConfig { applicationId "lab.scene"; minSdk 26; targetSdk 35; versionCode 1; versionName "lab" }
+           buildFeatures { compose true }
+           compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+           kotlinOptions { jvmTarget='17' }
+          }
+          dependencies {
+           implementation platform("androidx.compose:compose-bom:2025.02.00")
+           implementation "androidx.activity:activity-compose:1.9.3"
+           implementation "androidx.compose.ui:ui"
           }
           GR
-          mkdir -p source/src/main/java
-          cat >source/src/main/java/Gate.java <<'JAVA'
-          package lab.links.source;
-          import android.app.Activity;
-          import android.os.*;
-          import android.webkit.*;
-          import android.view.MotionEvent;
-          import android.content.Intent;
-          import android.content.pm.*;
-          import android.net.Uri;
-          import android.util.Log;
-          public class Gate extends Activity {
-            WebView w; boolean touched,seen; int n; String marker,expected; int tries;
-            void event(String s){Log.i("UiCase",marker+" "+s);}
-            @Override public void onCreate(Bundle state) {
-              super.onCreate(state);
-              n=getIntent().getIntExtra("index",-1);
-              marker=getIntent().getStringExtra("marker");
-              if(n<0||n>=4||marker==null||!marker.matches("[ab][0-3]")){finish();return;}
-              expected="https://"+new String[]{"facebook","instagram","tiktok","whatsapp"}[n]+".example.invalid/ui/demo";
-              w=new WebView(this); setContentView(w);
-              w.getSettings().setJavaScriptEnabled(true);
-              w.getSettings().setBlockNetworkLoads(true);
-              w.getSettings().setAllowContentAccess(false);
-              w.getSettings().setSupportMultipleWindows(false);
-              w.setWebViewClient(new WebViewClient(){
-                @Override public void onPageFinished(WebView v,String u){
-                  if(u.equals("file:///android_asset/links.html")) w.postDelayed(()->locate(),350);
-                }
-                @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest req) {
-                  if(!touched||seen||!req.isForMainFrame()||!req.hasGesture()||!expected.equals(req.getUrl().toString())){
-                    event("INVALID");return true;
-                  }
-                  seen=true;
-                  event("GESTURE_OK");
-                  Intent i=new Intent(Intent.ACTION_VIEW,Uri.parse(expected)).addCategory(Intent.CATEGORY_BROWSABLE);
-                  ResolveInfo r=getPackageManager().resolveActivity(i,PackageManager.MATCH_DEFAULT_ONLY);
-                  if(r==null||r.activityInfo==null){event("NO_HANDLER");return true;}
-                  String pkg=r.activityInfo.packageName;
-                  if(!("lab.links.browser".equals(pkg)||"lab.links.handler".equals(pkg))){event("SYSTEM_OR_OTHER");return true;}
-                  i.putExtra("marker",marker);
-                  startActivity(i);
-                  event("SENT");
-                  return true;
-                }
-              });
-              w.loadUrl("file:///android_asset/links.html");
-            }
-            void locate(){
-              if(touched||isFinishing())return;
-              if(++tries>28){event("NO_ANCHOR");return;}
-              w.evaluateJavascript("(function(){var a=document.links["+n+"];if(!a||a.href!=='"+expected+"'||a.target!=='_blank'||!a.relList.contains('noreferrer')||!a.relList.contains('noopener')||!a.getAttribute('aria-label'))return null;a.scrollIntoView();var r=a.getBoundingClientRect();return [(r.left+r.right)/2/innerWidth,(r.top+r.bottom)/2/innerHeight]})()",s->{
-                if(s==null||s.equals("null")||w.getWidth()==0){w.postDelayed(()->locate(),250);return;}
-                try {
-                  org.json.JSONArray p=new org.json.JSONArray(s);
-                  float x=(float)p.getDouble(0)*w.getWidth(),y=(float)p.getDouble(1)*w.getHeight();
-                  if(!(x>0&&x<w.getWidth()&&y>0&&y<w.getHeight())){event("BOUNDS");return;}
-                  w.postDelayed(()->{
-                    if(touched||isFinishing())return;
-                    touched=true;
-                    long start=SystemClock.uptimeMillis();
-                    press(start,MotionEvent.ACTION_DOWN,x,y);
-                    w.postDelayed(()->press(start,MotionEvent.ACTION_UP,x,y),80);
-                  },220);
-                }catch(Exception ex){event("BOUNDS");}
-              });
-            }
-            void press(long t,int action,float x,float y){
-              MotionEvent e=MotionEvent.obtain(t,SystemClock.uptimeMillis(),action,x,y,0);
-              e.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);w.dispatchTouchEvent(e);e.recycle();
-            }
-          }
-          JAVA
-          cat >source/src/main/AndroidManifest.xml <<'XML'
+          cat >scene/src/main/AndroidManifest.xml <<'XML'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-           <queries><package android:name="lab.links.browser"/><package android:name="lab.links.handler"/></queries>
            <application android:label="Sample" android:testOnly="true" android:allowBackup="false" android:theme="@android:style/Theme.Material.Light.NoActionBar">
-            <activity android:name=".Gate" android:exported="true" android:noHistory="true"/>
+            <activity android:name=".Sample" android:exported="true"/>
+            <activity android:name=".Cover" android:exported="false"/>
            </application>
           </manifest>
           XML
-          cat >Echo.java <<'JAVA'
-          package lab.links.PROBE;
-          public class Echo extends android.app.Activity {
-            @Override public void onCreate(android.os.Bundle state){
-              super.onCreate(state);
-              android.content.Intent i=getIntent();
-              String mark=i.getStringExtra("marker");
-              if(mark!=null&&mark.matches("[ab][0-3]")&&android.content.Intent.ACTION_VIEW.equals(i.getAction())&&i.hasCategory(android.content.Intent.CATEGORY_BROWSABLE)){
-                String name=new String[]{"facebook","instagram","tiktok","whatsapp"}[mark.charAt(1)-'0'];
-                if(("https://"+name+".example.invalid/ui/demo").equals(i.getDataString()))android.util.Log.i("UiCase",mark+" PROBE_OK");
-              }
-              finish();
-            }
-          }
-          JAVA
-          python3 - <<'PY'
-          from pathlib import Path
-          for role in ['browser','handler']:
-              folder=Path(role,'src/main')
-              (folder/'java').mkdir(parents=True)
-              (folder/'java/Echo.java').write_text(Path('Echo.java').read_text().replace('PROBE',role))
-              hosts=['facebook','instagram','tiktok','whatsapp'] if role=='handler' else ['']
-              filters=''
-              for host in hosts:
-                  attr='android:host="'+host+'.example.invalid" android:path="/ui/demo"' if host else ''
-                  extra='' if host else '<data android:scheme="http"/>'
-                  filters+='<intent-filter><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.DEFAULT"/><category android:name="android.intent.category.BROWSABLE"/><data android:scheme="https" '+attr+'/>'+extra+'</intent-filter>'
-              (folder/'AndroidManifest.xml').write_text('<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application android:allowBackup="false" android:testOnly="true" android:label="Fixture '+role+'"><activity android:name=".Echo" android:exported="true">'+filters+'</activity></application></manifest>')
-          PY
           curl -fsSL --max-time 120 https://services.gradle.org/distributions/gradle-8.10.2-bin.zip -o gradle.zip
           curl -fsSL --max-time 30 https://services.gradle.org/distributions/gradle-8.10.2-bin.zip.sha256 -o gradle.sha
           echo "$(cat gradle.sha)  gradle.zip" | sha256sum -c -
           unzip -q gradle.zip
-          ./gradle-8.10.2/bin/gradle --no-daemon --max-workers=2 --console=plain assembleDebug > build.log 2>&1 || { grep -E '(^\* What went|^Execution failed|^> |error:|^Plugin )' build.log | head -10; exit 1; }
+          ./gradle-8.10.2/bin/gradle --no-daemon --max-workers=2 --console=plain assembleDebug > build.log 2>&1 || { grep -E '(^\* What went|^Execution failed|^> |error:|^e: |^Plugin )' build.log | head -10; exit 1; }
           echo DEBUG_FIXTURES_READY
           for i in $(seq 1 180); do
             kill -0 "$avdpid" || { echo EMULATOR_EXITED;grep -E 'ERROR|FATAL' emulator.log | head -3;exit 1; }
@@ -231,30 +281,14 @@ jobs:
           test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = "$API"
           [[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" == 1 || "$(adb shell getprop ro.boot.qemu | tr -d '\r')" == 1 ]]
           echo "AVD_READY $API"
-          python3 - <<'PY'
-          import subprocess,time
-          def adb(*a):
-              return subprocess.check_output(['adb','-s','emulator-5554',*a],text=True,timeout=120,stderr=subprocess.DEVNULL).strip()
-          def install(kind):
-              assert "Success" in adb("install","-t",kind+"/build/outputs/apk/debug/"+kind+"-debug.apk")
-          install("source")
-          install("browser")
-          def installed():return 'package:lab.links.handler' in adb('shell','pm','list','packages','lab.links.handler').splitlines()
-          for mode in ('a','b'):
-              if mode=='b':install("handler")
-              assert installed()==(mode=='b')
-              for i in range(4):
-                  mark=mode+str(i)
-                  adb('shell','am','start','-W','-n','lab.links.source/.Gate','--ei','index',str(i),'--es','marker',mark)
-                  result=[]
-                  for _ in range(55):
-                      time.sleep(.8)
-                      rows=adb('logcat','-d','-v','raw','-s','UiCase:I','*:S').splitlines()
-                      result=[l[3:] for l in rows if l.startswith(mark+" ")]
-                      if any(t not in ('GESTURE_OK','SENT') for t in result):break
-                  valid=result.count('GESTURE_OK')==1 and 'INVALID' not in result
-                  end=[t for t in result if t in ('browser_OK','handler_OK')]
-                  outcome=end[0] if valid and len(end)==1 else ('SYSTEM' if 'SYSTEM_OR_OTHER' in result else 'NONE')
-                  print('CASE',mode,i,'gesture',int(valid),'receipt',outcome,'state',','.join(t for t in result if t in ['INVALID','NO_ANCHOR','BOUNDS','SYSTEM_OR_OTHER','NO_HANDLER','SENT']),flush=True)
-                  adb('shell','am','force-stop','lab.links.source')
-          PY
+          adb install -t scene/build/outputs/apk/debug/scene-debug.apk
+          adb shell am start -W -n lab.scene/.Sample >/dev/null
+          for i in $(seq 1 90);do
+              data=$(adb logcat -d -v raw -s FrameUiLab:I '*:S')
+              if grep -Eq '^(PASS_|FAIL_)' <<<"$data"; then break; fi
+              sleep 2
+          done
+          grep -E '^(PASS_|FAIL_|PAUSED |RESUMED |STOPPED )' <<<"$data" || true
+          grep -q '^RESUMED 1 ' <<<"$data"
+          grep -q '^RESUMED 2 ' <<<"$data"
+          grep -q '^PASS_' <<<"$data"
