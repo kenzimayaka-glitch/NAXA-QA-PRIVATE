@@ -1,0 +1,434 @@
+name: TalkBack 14.1 · Témoin synthétique API 26
+on:
+  push:
+    branches: ['ci/kiosko-lecteur141-api26-20261231']
+    paths: ['.github/workflows/kiosko-talkback141-api26.yml']
+permissions: {}
+jobs:
+  reader:
+    if: github.repository == 'kenzimayaka-glitch/NAXA-QA-PRIVATE' && github.event.repository.private == false && github.ref == 'refs/heads/ci/kiosko-lecteur141-api26-20261231' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - id: prepare
+        name: Source Google et lecteur Phone Debug
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir "$RUNNER_TEMP/tb-only"
+          cd "$RUNNER_TEMP/tb-only"
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          test -x "$JAVA_HOME/bin/java"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          export ANDROID_SDK="$ANDROID_HOME"
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          "$sdk/sdkmanager" 'platforms;android-33' 'platforms;android-34' 'platforms;android-36' 'build-tools;29.0.0' 'build-tools;30.0.2' 'build-tools;30.0.3' 'ndk;21.4.7075529' 'build-tools;35.0.0' 'emulator' 'system-images;android-26;default;x86_64' >sdk.log 2>&1
+          git init -q upstream
+          git -C upstream fetch --quiet --depth=1 https://github.com/google/talkback.git dcddeddcf68009d25c86000ca31c1584e8dfa1dd
+          git -C upstream checkout --quiet --detach FETCH_HEAD
+          test "$(git -C upstream rev-parse HEAD)" = dcddeddcf68009d25c86000ca31c1584e8dfa1dd
+          test "$(git -C upstream hash-object shared.gradle)" = 07baa95d79bc23210c34669fe4d35042680e480f
+          test "$(git -C upstream hash-object build.gradle)" = 177f1844b35a7f319a88ac7b6927652c752bd0a0
+          test "$(git -C upstream hash-object version.gradle)" = c2f340c5da2bf90b3b65b73d3a2141498ee5077b
+          test "$(git -C upstream hash-object talkback/src/main/AndroidManifest.xml)" = 09b0d426002f450d1f5512fa2b48235fd813a59f
+          test "$(git -C upstream rev-parse 'HEAD^{tree}')" = f923dad95c139911c61358b745bfbb5c4ac2fc00
+          export ANDROID_NDK="$ANDROID_HOME/ndk/21.4.7075529"
+          printf 'sdk.dir=%s\nndk.dir=%s\n' "$ANDROID_HOME" "$ANDROID_NDK" >upstream/local.properties
+          echo 'ORIGIN_VERIFIED dcddeddcf68009d25c86000ca31c1584e8dfa1dd'
+          for ver in 7.3.3 8.14.3; do
+          dist=gradle-$ver-bin.zip
+          url=https://services.gradle.org/distributions/$dist
+          curl -fsSL --retry 2 "$url.sha256" -o checksum
+          curl -fsSL --retry 2 "$url" -o "$dist"
+          echo "$(cat checksum)  $dist" | sha256sum -c -
+          unzip -q "$dist"
+          done
+          bt="$ANDROID_HOME/build-tools/35.0.0"
+          mode=native64
+          test -x "$JAVA_HOME_11_X64/bin/java"
+          JAVA_HOME="$JAVA_HOME_11_X64" ./gradle-7.3.3/bin/gradle -p upstream --no-daemon --max-workers=2 -Dorg.gradle.parallel=false -Dorg.gradle.jvmargs=-Xmx5G :assemblePhoneDebug >"$mode.build" 2>&1 || {
+           grep -Eo "([[:alnum:]_.-]+[.](c|cpp|java|gradle):[0-9]+|Could not (resolve|find|determine|create)|BUILD FAILED|Execution failed for task .[^ ]+|No space left|[A-Za-z]+Exception|[A-Za-z]+Error|error: [a-zA-Z ]{1,60}|[Nn][Dd][Kk] [a-zA-Z0-9 ._-]+|[Bb]uild [Tt]ools [0-9.]+)" "$mode.build" | head -20 || true
+           exit 1
+          }
+          git -C upstream diff --quiet HEAD --
+          cp upstream/build/outputs/apk/phone/debug/*.apk "$mode.apk"
+          sha256sum "$mode.apk"
+          "$bt/aapt" dump badging "$mode.apk" > "$mode.meta"
+          grep -E '^(package:|sdkVersion:|targetSdkVersion:|native-code:)' "$mode.meta"
+          grep -q "^package: name='com.android.talkback'" "$mode.meta"
+          grep -q "^sdkVersion:'26'" "$mode.meta"
+          "$bt/apksigner" verify --min-sdk-version 26 --max-sdk-version 26 "$mode.apk"
+          grep -q "^native-code: .*'x86_64'" "$mode.meta"
+          grep -q "versionName='TfPu_release_14_1-" "$mode.meta"
+          echo READER_BUILD_API26_OK
+          mkdir -p obs/src/main/java/org/example/journal obs/src/main/res/xml
+          echo "pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }" >obs/settings.gradle
+          cat >obs/build.gradle <<'GRADLE'
+          plugins { id 'com.android.application' version '8.11.1' }
+          repositories { google(); mavenCentral() }
+          android {
+           namespace 'org.example.journal'
+           compileSdk 36
+           defaultConfig { applicationId 'org.example.journal'; minSdk 26; targetSdk 35; versionCode 1; versionName '1' }
+          }
+          GRADLE
+          cat >obs/src/main/AndroidManifest.xml <<'XML'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+           <queries><package android:name="com.android.talkback"/></queries>
+           <application android:allowBackup="false" android:label="Offline test">
+            <activity android:name="android.app.Activity" android:exported="true"/>
+            <activity android:name=".Panel" android:exported="true"/>
+            <activity android:name=".Control" android:exported="true"/>
+            <service android:name=".Silent" android:exported="true">
+             <intent-filter><action android:name="android.intent.action.TTS_SERVICE"/><category android:name="android.intent.category.DEFAULT"/></intent-filter>
+             <meta-data android:name="android.speech.tts" android:resource="@xml/voice"/>
+            </service>
+           </application>
+          </manifest>
+          XML
+          echo '<tts-engine xmlns:android="http://schemas.android.com/apk/res/android" />' >obs/src/main/res/xml/voice.xml
+          cat >obs/src/main/java/org/example/journal/Panel.java <<'JAVA'
+          package org.example.journal;
+          public final class Panel extends android.app.Activity {
+            public void onCreate(android.os.Bundle b){
+              super.onCreate(b);
+              final android.widget.Button view=new android.widget.Button(this);
+              view.setText("Orchard");
+              view.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+              setContentView(view);
+              final android.view.accessibility.AccessibilityManager a=(android.view.accessibility.AccessibilityManager)getSystemService(ACCESSIBILITY_SERVICE);
+              view.postDelayed(()->{
+                  android.util.Log.i("VoiceSink", "STATUS "+a.isEnabled()+" "+a.isTouchExplorationEnabled());
+                  view.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS,null);
+              },1500);
+              view.postDelayed(()->view.announceForAccessibility(view.getText()),4500);
+            }
+          }
+          JAVA
+          cat >obs/src/main/java/org/example/journal/Control.java <<'JAVA'
+          package org.example.journal;
+          import android.speech.tts.TextToSpeech;
+          public final class Control extends android.app.Activity {
+            TextToSpeech engine;
+            public void onCreate(android.os.Bundle b) {
+              super.onCreate(b);
+              engine=new TextToSpeech(this,status->{
+                if(status==TextToSpeech.SUCCESS)engine.speak("Synthetic control",TextToSpeech.QUEUE_FLUSH,null,"control");
+              },getPackageName());
+            }
+            protected void onDestroy(){ if(engine!=null)engine.shutdown(); super.onDestroy(); }
+          }
+          JAVA
+          cat >obs/src/main/java/org/example/journal/Silent.java <<'JAVA'
+          package org.example.journal;
+          import android.speech.tts.*;
+          import android.util.Log;
+          public final class Silent extends TextToSpeechService {
+            protected String[] onGetLanguage(){return new String[]{"eng","USA",""};}
+            protected int onIsLanguageAvailable(String l,String c,String v){
+              return v!=null&&!v.isEmpty()?2:(c!=null&&!c.isEmpty()?1:0);
+            }
+            protected int onLoadLanguage(String l,String c,String v){return onIsLanguageAvailable(l,c,v);}
+            protected void onStop(){}
+            protected void onSynthesizeText(SynthesisRequest r,SynthesisCallback cb){
+              try{
+                int own=getPackageManager().getApplicationInfo("com.android.talkback",0).uid;
+                if(own<=0||r.getCallerUid()!=own){
+                  Log.i("VoiceSink","OTHER_UID_REJECTED");
+                  if(r.getCallerUid()==android.os.Process.myUid() && "Synthetic control".contentEquals(r.getCharSequenceText())){
+                    byte[] value=java.security.MessageDigest.getInstance("SHA-256").digest(r.getCharSequenceText().toString().getBytes("UTF-8"));
+                    Log.i("ControlJournal","REQUEST "+android.os.SystemClock.elapsedRealtime()+" "+android.util.Base64.encodeToString(value,0,12,2));
+                  }
+                } else {
+                  Log.i("VoiceSink","CALLER_ACCEPTED");
+                  long time=android.os.SystemClock.elapsedRealtime();
+                  for(String word:r.getCharSequenceText().toString().split("[^\\p{L}]+")){
+                    if(word.length()<3) continue;
+                    byte[] digest=java.security.MessageDigest.getInstance("SHA-256").digest(word.getBytes("UTF-8"));
+                    Log.i("VoiceSink","REQUEST "+time+" "+android.util.Base64.encodeToString(digest,0,12,2));
+                    if(word.equalsIgnoreCase("Orchard"))Log.i("VoiceSink","PANEL_WORD");
+                    break;
+                  }
+                }
+              }catch(Exception e){ Log.e("VoiceSink","UID_CHECK_ERROR"); }
+              if(cb.start(16000,android.media.AudioFormat.ENCODING_PCM_16BIT,1)==TextToSpeech.SUCCESS){
+                byte[] data=new byte[Math.min(cb.getMaxBufferSize(),1600)];
+                cb.audioAvailable(data,0,data.length);
+              }
+              cb.done();
+            }
+          }
+          JAVA
+          ./gradle-8.14.3/bin/gradle --no-daemon -p obs --max-workers=2 :assembleDebug > log-engine 2>&1 || { echo ENGINE_BUILD_FAILURE; exit 1; }
+          cp obs/build/outputs/apk/debug/*.apk silent.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify silent.apk
+          sha256sum silent.apk
+          cat >fence.py <<'GATE'
+          import re,subprocess,sys,time,secrets
+          def command(*args):
+              p=subprocess.run(['adb',*args],stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=25)
+              if p.returncode:raise RuntimeError('read '+args[0]+' rc '+str(p.returncode))
+              return p.stdout.decode(errors='replace').strip()
+          def uptime():
+              t=command('shell','cat','/proc/uptime').split()[0]
+              assert re.fullmatch(r'\d+[.]\d\d',t)
+              return int(t.replace('.',''))*10
+          def mark():
+              marker=secrets.token_hex(16)
+              command('shell','log','-p','i','-t','VoiceFence',marker)
+              return marker,uptime()+10
+          def read(tag):
+              assert tag.isalnum()
+              return command('logcat','-b','main','-d','-v','brief','-s','VoiceFence:I',tag+':I','*:S').splitlines()
+          def check(log,tag,pid,marker,start,end):
+              if not re.fullmatch(r'[1-9][0-9]*',pid) or start>end:return False
+              fence=r'I/VoiceFence\s*\(\s*\d+\):\s*'+marker
+              offsets=[i for i,row in enumerate(log) if re.fullmatch(fence,row)]
+              if len(offsets)!=1:return False
+              for row in log[offsets[0]+1:]:
+                  m=re.fullmatch(r'I/'+tag+r'\s*\(\s*'+pid+r'\):\s*REQUEST ([0-9]+)(?: [A-Za-z0-9+/]{16})+',row)
+                  if m and start<=int(m[1])<=end:return True
+              return False
+          def wait_request(tag,package,marker,start):
+              for n in range(120):
+                  rows=read(tag)
+                  pid=command('shell','pidof',package) if any('REQUEST ' in row for row in rows) else ''
+                  end=uptime()+9
+                  if check(rows,tag,pid,marker,start,end):
+                      return rows,pid,end
+                  if n in (17,44):
+                      command('shell','am','start','-W','-n',package+'/android.app.Activity')
+                      command('shell','input','keyevent','KEYCODE_HOME')
+                  time.sleep(1)
+              raise RuntimeError('NO_FRESH_UID_REQUEST')
+          GATE
+          cat >check.py <<'CHECK'
+          from fence import *
+          tag='VoiceSink'
+          pkg='org.example.journal'
+          marker,start=mark()
+          rows=read(tag)
+          assert any('VoiceFence' in r and marker in r for r in rows),'MISSING_FENCE'
+          print('MARKER_CONFIRMED')
+          command('shell','settings','put','secure','enabled_accessibility_services','com.android.talkback/com.google.android.marvin.talkback.TalkBackService')
+          command('shell','settings','put','secure','accessibility_enabled','1')
+          def inspect_status():
+              import re
+              report=command('shell','dumpsys','accessibility')
+              print('STATE', 'Service[label=' in report, 'TalkBack' in report,command('shell','settings','get','secure','tts_default_synth')==pkg)
+              processes=command('shell','ps','-A')
+              print('PROCESSES', 'com.android.talkback' in processes,pkg in processes)
+              messages=command('logcat','-d','-b','main','-b','system','-b','crash','-v','raw','-s','AndroidRuntime:E','TextToSpeech:W','TalkBackService:W','ActivityManager:W','*:S')
+              fatal=command('logcat','-d','-b','crash','-v','raw','-s','AndroidRuntime:E','*:S')
+              for block in re.split(r'FATAL EXCEPTION:',fatal):
+                  if not re.search(r'Process: com\.android\.talkback(?:[:\w.]*)?,',block):continue
+                  print('READER_FATAL')
+                  for ln in block.splitlines():
+                      if 'NoSuchMethodError:' in ln or 'NoClassDefFoundError:' in ln:
+                          print('READER_SYMBOL',re.sub(r'[^a-zA-Z0-9_.$/ ]',' ',ln.split(' (declaration')[0])[:250])
+                  frames=re.findall(r'^\s*at ([\w.$]+\([\w.]+:\d+\))',block,re.M)
+                  print('READER_FRAMES',frames[:8])
+                  break
+              types=set(re.findall(r'\b[a-zA-Z]+(?:Exception|Error)\b',messages))
+              print('CATEGORIES',sorted(types)[:10], 'com.android.talkback' in messages)
+              for line in messages.splitlines():
+                  match=re.search(r'(?:java[.]lang[.]|android[.])[A-Za-z.]+(?:Error|Exception)',line)
+                  if match:
+                      print('EXCEPTION',match[0],re.findall(r'(?:com[.]google[.]android|android[.]|java[.])[A-Za-z0-9_.$]+',line)[:3])
+                      break
+              records=read(tag)
+              print('COUNTS',sum('CALLER_ACCEPTED' in r for r in records),sum('PANEL_WORD' in r for r in records),sum('STATUS true true' in r for r in records))
+          def panel():
+              command('shell','am','start','-W','-n',pkg+'/.Panel')
+          try:
+              for i in range(65):
+                  if i==15:
+                      inspect_status()
+                      if 'Process: com.android.talkback,' in command('logcat','-d','-b','crash','-v','raw','-s','AndroidRuntime:E','*:S'):raise RuntimeError('READER_CRASH')
+                  if i in (4,20,40):
+                      panel()
+                  if i in (15,35):
+                      command('shell','input','keyevent','KEYCODE_HOME')
+                  rows=read(tag)
+                  pid=command('shell','pidof',pkg) if any('REQUEST ' in row for row in rows) else ''
+                  end=uptime()+9
+                  if check(rows,tag,pid,marker,start,end):break
+                  time.sleep(1)
+              else:raise RuntimeError('NO_FRESH_UID_REQUEST')
+          except Exception:
+              inspect_status()
+              rows=read(tag)
+              print('DIAG_COUNTS',sum('REQUEST ' in r for r in rows),sum('UID_CHECK_ERROR' in r for r in rows),sum('OTHER_UID_REJECTED' in r for r in rows))
+              raise
+          print('FRESH_READER_UID_OK API26')
+          inspect_status()
+          readerpid=command('shell','pidof','com.android.talkback')
+          assert re.fullmatch('[1-9][0-9]*',readerpid)
+          time.sleep(6)
+          assert command('shell','pidof','com.android.talkback')==readerpid
+          component='com.android.talkback/com.google.android.marvin.talkback.TalkBackService'
+          assert command('shell','settings','get','secure','enabled_accessibility_services')==component
+          assert command('shell','settings','get','secure','accessibility_enabled')=='1'
+          dump=command('shell','dumpsys','accessibility')
+          assert len(re.findall(r'Service\[label=[^,\]\n]+, feedbackType',dump))==1,'BOUND_SERVICE_COUNT'
+          records=command('shell','dumpsys','activity','services','com.android.talkback')
+          assert re.search(r'ServiceRecord\{[^}\n]*\s'+re.escape(component)+r'\}',records),'SERVICE_RECORD'
+          print('API26_SINGLE_BOUND_SERVICE_AND_COMPONENT_OK')
+          assert 'Process: com.android.talkback,' not in command('logcat','-d','-b','crash','-v','raw','-s','AndroidRuntime:E','*:S')
+          print('READER_STABLE_API26')
+          CHECK
+          cat >journal.sh <<'PRE'
+          set -Eeuo pipefail
+          trap 'echo "CHECKPOINT line=$LINENO rc=$?"' ERR
+          test "$(adb get-serialno)" = emulator-5554
+          test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = 26
+          test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1
+          adb emu gsm data unregistered >/dev/null
+          adb shell svc data disable || echo "DATA_STATUS=$?"
+          adb shell settings put system screen_off_timeout 7200000
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb emu wifi block AndroidWifi >wifi-control 2>&1 || echo WIFI_EMULATION_UNAVAILABLE
+          sleep 6
+          python3 -u - <<'WIFI'
+          import subprocess,time,xml.etree.ElementTree as ET,re
+          def shell(*args):
+              return subprocess.run(['adb','shell',*args],stdout=subprocess.PIPE,timeout=60,stderr=subprocess.DEVNULL).stdout.decode(errors='replace')
+          def offline():
+              return bool(re.search(r'Active default network: (none|null|-1)',shell('dumpsys','connectivity'),re.I))
+          def nodes():
+              f='/sdcard/empty-avd.xml'
+              shell('rm','-f',f)
+              shell('uiautomator','dump',f)
+              raw=shell('cat',f)
+              shell('rm','-f',f)
+              if '<hierarchy' not in raw:return []
+              return list(ET.fromstring(raw.strip()).iter('node'))
+          def tap(n):
+              l,a,r,b=map(int,re.findall(r'\d+',n.get('bounds')))
+              shell('input','tap',str((l+r)//2),str((a+b)//2))
+              time.sleep(7)
+          if offline():
+              print('ACCESS_POINT_OFFLINE')
+          else:
+              shell('am','start','-W','-a','android.settings.WIFI_SETTINGS')
+              time.sleep(5)
+              ns=nodes()
+              controls=[n for n in ns if n.get('package')=='com.android.settings' and (n.get('class','').endswith('Switch') or n.get('resource-id','').endswith(':id/switch_widget')) and n.get('enabled')=='true' and n.get('checked')=='true']
+              print('SETTINGS',len(ns),len(controls))
+              if len(controls)==1:tap(controls[0])
+          if not offline():
+              shell('cmd','statusbar','expand-settings')
+              time.sleep(5)
+              ns=nodes()
+              options=[n for n in ns if n.get('package')=='com.android.systemui' and 'airplane mode' in (n.get('text','')+' '+n.get('content-desc','')).lower()]
+              print('QUICK_SETTINGS',len(ns),len(options))
+              if options and shell('settings','get','global','airplane_mode_on').strip()=='0':
+                  tap(options[0])
+          shell('input','keyevent','KEYCODE_HOME')
+          WIFI
+          for _ in {1..40};do
+            adb shell dumpsys connectivity >net || { sleep 3; continue; }
+            if grep -Eiq 'Active default network: (none|null|-1)' net;then break;fi
+            sleep 3
+          done
+          if ! grep -Eiq 'Active default network: (none|null|-1)' net;then
+           grep -Eio 'Active default network: [A-Za-z0-9-]+|type: (MOBILE|WIFI|ETHERNET)' net | sort -u
+           exit 1
+          fi
+          adb shell settings get secure enabled_accessibility_services | grep -Eq '^(null)?[[:space:]]*$'
+          echo OFFLINE_API26
+          r=com.android.talkback
+          p=org.example.journal
+          clean(){
+            adb shell settings put secure accessibility_enabled 0
+            adb shell settings delete secure enabled_accessibility_services >/dev/null
+            adb shell settings delete secure tts_default_synth >/dev/null
+            for n in "$p" "$r";do
+              if adb shell pm path "$n" | grep -q package;then adb uninstall "$n" | grep -q Success;fi
+              if adb shell pm list packages "$n" | grep -Fqx "package:$n";then exit 1;fi
+            done
+            echo PACKAGES_REMOVED
+          }
+          trap clean EXIT
+          adb shell dumpsys connectivity | grep -Ei 'Active default network: (none|null|-1)' >/dev/null
+          adb shell settings put system screen_off_timeout 7200000
+          for n in "$r" "$p";do
+           a=native64.apk
+           if [ "$n" = "$p" ];then a=silent.apk;fi
+           adb install -t "$a" >"install-$n"
+           grep -q Success "install-$n"
+           base=$(adb shell pm path "$n" | tr -d '\r' | sed -n 's/^package://p')
+           test -n "$base"
+           adb exec-out cat "$base" | cmp - "$a"
+          done
+          echo PACKAGES_VERIFIED
+          adb shell am start -W -n "$p/android.app.Activity" >/dev/null
+          adb shell input keyevent KEYCODE_HOME
+          adb shell settings put secure tts_default_synth "$p"
+          python3 -u check.py
+          PRE
+          echo "f2e0bfb3971e4b68502130ee32b8a1f44b6550d2e547ae1d75ca37955beeb3ee  fence.py" | sha256sum -c -
+          cat > test-reader <<'ENDTEST'
+          set -euo pipefail
+          cd "$RUNNER_TEMP/tb-only"
+          api="$1"
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          name="reader$api"
+          image="system-images;android-$api;default;x86_64"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/tb-only/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd -n "$name" -p "$ANDROID_AVD_HOME/$name.avd" -k "$image" >"create-$api.log" 2>&1 || { echo AVD_CREATE_FAILURE; exit 1; }
+          test -s "$ANDROID_AVD_HOME/$name.avd/config.ini"
+          if [[ ! -s "$ANDROID_AVD_HOME/$name.ini" ]];then
+            printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-%s\n' "$ANDROID_AVD_HOME/$name.avd" "$api" > "$ANDROID_AVD_HOME/$name.ini"
+          fi
+          emulator -list-avds | grep -Fx "$name"
+          echo "AVD_DISCOVERED $api"
+          accel=off
+          if [[ -r /dev/kvm && -w /dev/kvm ]] && emulator -accel-check >/dev/null 2>&1;then accel=on;fi
+          if [[ "$accel" == off ]];then export ANDROID_I_WANT_MY_TCG=yes;fi
+          echo "DEVICE api=$api accel=$accel"
+          emulator -avd "$name" -port 5554 -no-window -gpu swiftshader_indirect -no-boot-anim -no-snapshot -noaudio -memory 3072 -cores 2 -skin 320x720 -accel "$accel" >"emu-$api.log" 2>&1 &
+          pid=$!
+          finish(){
+            timeout 12 adb -s emulator-5554 emu kill >/dev/null 2>&1 || true
+            for _ in {1..15}; do kill -0 "$pid" 2>/dev/null || break; sleep 1;done
+            kill "$pid" 2>/dev/null || true
+            wait "$pid" || true
+            avdmanager delete avd -n "$name" >/dev/null
+            test ! -e "$ANDROID_AVD_HOME/$name.avd"
+            echo "AVD_REMOVED $api"
+          }
+          trap finish EXIT
+          export ANDROID_SERIAL=emulator-5554
+          for _ in {1..310};do
+           if ! kill -0 "$pid" 2>/dev/null;then
+             echo EMULATOR_STOPPED
+             exit 1
+           fi
+           if [[ "$(timeout 6 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then break;fi
+           sleep 3
+          done
+          if [[ "$(timeout 10 adb shell getprop sys.boot_completed | tr -d '\r')" != 1 ]];then echo BOOT_TIMEOUT;echo EMULATOR_STOPPED;exit 1;fi
+          timeout 30 adb shell pm path android >/dev/null
+          sleep 24
+          test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1
+          test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = "$api"
+          echo "DEVICE_ABI $api $(adb shell getprop ro.product.cpu.abilist | tr -d '\r')"
+          adb shell pm list packages com.android.talkback > existing
+          if grep -q '^package:com.android.talkback' existing;then echo PREEXISTING;exit 1;fi
+          bash journal.sh
+          ENDTEST
+      - name: Requêtes de synthèse et journal sur image vierge API 26
+        run: |
+          cd "$RUNNER_TEMP/tb-only"
+          bash test-reader 26
+      - name: Vérifier et retirer le banc
+        if: always()
+        run: |
+          set -eu
+          d="$RUNNER_TEMP/tb-only"
+          if test -d "$d/upstream/.git";then git -C "$d/upstream" diff --quiet HEAD -- && echo UPSTREAM_UNCHANGED;fi
+          rm -rf -- "$d"
+          test ! -e "$d"
+          echo READER_CLEAN
