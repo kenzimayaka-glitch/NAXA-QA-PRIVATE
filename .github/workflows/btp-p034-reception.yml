@@ -1,0 +1,71 @@
+name: BTP P034 Android local
+on:
+  push:
+    branches: [qa/btp-p105-public-80746495]
+    paths: [.github/workflows/btp-p034-reception.yml]
+permissions: {}
+jobs:
+  capture:
+    if: github.repository == 'kenzimayaka-glitch/NAXA-QA-PRIVATE' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: BTP synthetic capture
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          t=$(mktemp -d)
+          trap 'cd /; rm -rf -- "${t:?}"; echo BTP_CLEAN' EXIT
+          cd "$t"
+          export JAVA_HOME="$JAVA_HOME_17_X64" GRADLE_USER_HOME="$t/gradle-home"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          mkdir -p src/{main/java,test/java,main/res/drawable}
+          fetch() {
+            curl -fsS --max-time 45 "https://raw.githubusercontent.com/audreymendomo23-netizen/FAMILLE-NAXA/09520b16a99fc8e7a00c8e84a08cb4049964d659/$1" -o "$3"
+            test "$(git hash-object "$3")" = "$2"
+          }
+          fetch apps/android/naxa-btp/qualification/server/candidates/p034/android/build.gradle bdee0104413015bd666095181dfc1ac0fc5af561 build.gradle
+          fetch apps/android/naxa-btp/qualification/server/candidates/p034/android/settings.gradle a7000306ca5874190b98425ce52445f5a7681871 settings.gradle
+          fetch apps/android/naxa-btp/qualification/server/candidates/p034/android/AndroidManifest.xml bac644d9456c5899a3a9ba1d864124d6cbcc3792 AndroidManifest.xml
+          fetch apps/android/naxa-btp/qualification/server/candidates/p034/android/extract.py 50a84b45606db57495f2edb9f4a1ba1144be0692 extract.py
+          fetch apps/android/naxa-btp/qualification/server/candidates/p034/android/Capture.kt.part de278fabd776c1eb8931e7dfc8d4e787bcbb7021 Capture.kt.part
+          fetch apps/android/naxa-btp/qualification/server/candidates/p034/android/ProbeTest.kt 3fa17f6cdd255835613fdbfc7a9d348ab5e34bf1 ProbeTest.kt
+          fetch apps/android/naxa-btp/app/src/main/java/BtpPush.kt a38caa478417b85a5099db65acddcc70583fb820 BtpPush.kt
+          fetch apps/android/naxa-btp/app/src/main/res/drawable/btp_notice.xml 9c568948dab7d1ad10d9a9db800c166b309b0497 src/main/res/drawable/btp_notice.xml
+          fetch apps/android/naxa-btp/qualification/server/candidates/p034/BtpOrigin.java 53c87fae5b7edb1ab0ce95a2c3e7b1be3252b403 BtpOrigin.java
+          fetch apps/android/naxa-btp/qualification/server/candidates/p034/BtpPush.patch 63e1e194dbc3694df5c8575dd864f4417ae12894 BtpPush.patch
+          echo BTP_INPUTS_OK 09520b16a99fc8e7a00c8e84a08cb4049964d659
+          patch -s --fuzz=0 BtpPush.kt < BtpPush.patch
+          python3 -IB extract.py
+          mv BtpOrigin.java src/main/java/
+          mv ProbeTest.kt src/test/java/
+          mv AndroidManifest.xml src/main/
+          echo android.useAndroidX=true > gradle.properties
+          echo 'org.gradle.jvmargs=-Xmx2500m -Dfile.encoding=UTF-8' >> gradle.properties
+          echo 'kotlin.compiler.execution.strategy=in-process' >> gradle.properties
+          url=https://services.gradle.org/distributions/gradle-8.13-bin.zip
+          curl -fsSL --max-time 120 "$url" -o g.zip
+          curl -fsSL --max-time 45 "$url.sha256" -o digest
+          echo "$(cat digest)  g.zip" | sha256sum -c - >/dev/null
+          unzip -q g.zip
+          echo BTP_GRADLE_OK
+          status=0
+          gradle-8.13/bin/gradle --no-daemon --max-workers=2 testDebugUnitTest  > build.log 2>&1 || status=$?
+          python3 -IB - <<'PY'
+          import pathlib as p,re,xml.etree.ElementTree as ET
+          f=p.Path("build.log").read_text(errors="replace")
+          for l in [l for l in f.splitlines() if re.search(r"(^e: |^> |^Execution failed|^FAILURE|^Could not|^Plugin |^A problem|^  +> |^.*error: )",l)][-10:]:
+           print('BTP_BUILD',re.sub('https?://[^ ]+','[dependency]',l)[:144])
+          for x in p.Path('build/test-results').rglob('TEST-*.xml'):
+           r=ET.parse(x).getroot()
+           print("BTP_JUNIT",r.get("tests"),r.get("failures"),r.get("errors"),r.get("skipped"))
+           for c in r.findall("testcase"):
+            bad=c.find('failure')
+            print("BTP_CASE",c.get("name"),"OK" if bad is None else "FAILED")
+            if bad is not None:
+             print("BTP_ERROR",bad.get('type'),re.sub('https?://[^ ]+','[dependency]',bad.get("message",""))[:105])
+             for l in (bad.text or "").splitlines():
+              if 'ProbeTest.kt:' in l or 'Caused by:' in l: print("BTP_TRACE",l[:115])
+          PY
+          exit "$status"
