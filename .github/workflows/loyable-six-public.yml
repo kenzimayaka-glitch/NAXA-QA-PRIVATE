@@ -1,0 +1,50 @@
+name: Loyable L - six public historical schemas
+on: workflow_dispatch
+permissions: {}
+jobs:
+  provenance:
+    if: github.repository == 'kenzimayaka-glitch/NAXA-QA-PRIVATE' && github.event.repository.private == false && github.ref == 'refs/heads/main' && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Anonymous historical reference check
+        shell: bash
+        run: |
+          python3 -I -B - <<'PY'
+          import hashlib, re, subprocess, sys
+          base = "https://raw.githubusercontent.com/kenzimayaka-glitch/NAXA/1c6577dd2e61e628d7e8e63568fecd74cd564ee0/"
+          refs = [
+              ("eb8500b5d8ad82151dd8a737bcc94d5c176355f0", 21257, "ecarts/FAMILLE-NAXA/eb8500b5d8ad82151dd8a737bcc94d5c176355f0/docs/loyable/qualification/n1-auth/schema.sql"),
+              ("a867834723b55a93d13e967b6506e1008d05e40d", 47386, "ecarts/FAMILLE-NAXA/a867834723b55a93d13e967b6506e1008d05e40d/docs/loyable/qualification/n2/schema.sql"),
+              ("7f98baea3d7a5eee4ef16851e2da2649c6ead6f6", 2144, "ecarts/FAMILLE-NAXA/7f98baea3d7a5eee4ef16851e2da2649c6ead6f6/docs/loyable/qualification/n3/schema.sql"),
+              ("aa185ed5d545e62c728a10ad3d035355bcd08f9f", 200766, "ecarts/FAMILLE-NAXA/aa185ed5d545e62c728a10ad3d035355bcd08f9f/docs/loyable/qualification/n4/schema.sql"),
+              ("84e5213c8afac0cdc7298054afee15092191419d", 59609, "ecarts/FAMILLE-NAXA/84e5213c8afac0cdc7298054afee15092191419d/docs/loyable/qualification/n5/schema.sql"),
+              ("1f240c4198f4c267f24c830ff306f6d52c1868af", 166209, "ecarts/FAMILLE-NAXA/1f240c4198f4c267f24c830ff306f6d52c1868af/docs/loyable/qualification/n6/schema.sql"),
+          ]
+          valid = True
+          for idx, (oid, size, path) in enumerate(refs,1):
+              proc = subprocess.run(["curl","-q","--silent","--proto","=https","--max-redirs","0",
+                  "--max-filesize","250000","--connect-timeout","5","--max-time","15","--retry","0",
+                  "--write-out","%{http_code}",base+path],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
+              status = proc.stdout[-3:] if proc.returncode == 0 else b"000"
+              if status != b"200":
+                  print(idx, status.decode("ascii"), "UNATTESTED",flush=True)
+                  valid = False
+                  if status in (b"403",b"429",b"000"): break
+                  continue
+              data = proc.stdout[:-3]
+              actual = hashlib.sha1(b"blob "+str(len(data)).encode()+b"\x00"+data).hexdigest()
+              if len(data)!=size or actual!=oid:
+                  print(idx, 200, "MISMATCH",flush=True)
+                  valid = False
+                  continue
+              print(idx, 200, "EXACT",len(data),flush=True)
+              if idx==4:
+                  sql=data.lower()
+                  for key in [b"ly_property_workspace",b"ly_property_bulk"]:
+                      print(key.decode(), "DEFINITION", bool(re.search(rb"create\s+(?:or\s+replace\s+)?function\s+public\."+key+rb"\s*\(",sql)))
+                  for key in [b"create_due",b"monthly_due_exists",b"confirm_batch"]:
+                      print(key.decode(),"MARKER",key in sql)
+              del data,proc
+          sys.exit(0 if valid else 1)
+          PY
