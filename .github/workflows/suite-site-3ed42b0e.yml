@@ -1,0 +1,69 @@
+name: SUITE exact H5 H11 - site settings
+on:
+  push:
+    branches: [qa/suite-h9-port-20261231]
+    paths: ['.github/workflows/suite-site-3ed42b0e.yml']
+permissions: {}
+jobs:
+  site:
+    if: github.repository == 'kenzimayaka-glitch/NAXA-QA-PRIVATE' && github.event.repository.private == false && github.ref == 'refs/heads/qa/suite-h9-port-20261231' && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: qa/suite-site-3ed42b0e
+          fetch-depth: 1
+      - name: Verify 13 Git objects from Audrey 3ed42b0e02dbf51bd2ac869c93a99a776f9dde6b
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          cd qa/suite-site-3ed42b0e/
+          test "$(find . -type f | wc -l)" = 13
+          while read -r hash file; do
+            test ! -L "$file"
+            test -f "$file"
+            test "$(git hash-object "$file")" = "$hash"
+          done <<'MANIFEST'
+          2db0bf1cf663be0a594202232a1f56878ee5319e apps/web/naxa-hotel/server/suite-linen-board.mjs
+          95a982d336d7f2c01edc97d34d0307379d1d015a apps/web/naxa-hotel/server/calendar-p04-lab.mjs
+          101103add4b70c40ff9750312b2d6ec23009e0d1 apps/web/naxa-hotel/server/suite-calendar-policy.mjs
+          a06cd11e5e2288e710d43f625dc74d33e0ed5308 apps/web/naxa-hotel/src/calendar-codec.mjs
+          2bfb0d696d9da779062af35768c148b6107ea4ea apps/web/naxa-hotel/test/site-linen-board.test.mjs
+          d8377663c11e414b46745825caea07320b16de12 apps/web/naxa-hotel/test/site-calendar.test.mjs
+          207bb231d363ce68627ddc12e93acfc979085f8e apps/web/naxa-hotel/src/booking-policy.mjs
+          01c657ffb812918251ef4ac9186f2667f38a1285 apps/web/naxa-hotel/src/channel-reconciliation.mjs
+          d1289a93b1c1b8e6c9d30a9915ddc9a4e6b3222b apps/web/naxa-hotel/server/booking-p04-lab.mjs
+          8851329323d67d9cada4ec57ea3f55ab2de13cee apps/web/naxa-hotel/server/hotel-permissions-p04.mjs
+          a4be3cba68fdfbce9f1ac0341e0d245a25c2eace apps/web/naxa-hotel/src/group-booking.mjs
+          706b13ae1a24b1d82477ea409b9bc5a03082d8a8 apps/web/naxa-hotel/src/stay-pricing.mjs
+          e93435867ca9ffb7adc31f8059b17146481122ac packages/core-web/src/operations/duo-booking-policy.mjs
+          MANIFEST
+          echo "SUITE_PROVENANCE 13/13 3ed42b0e02dbf51bd2ac869c93a99a776f9dde6b"
+      - name: Only the seven H5 H11 integration cases
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd qa/suite-site-3ed42b0e/apps/web/naxa-hotel
+          nodebin="$(find "$RUNNER_TOOL_CACHE/node" -type f -path '*/24.*/x64/bin/node' | sort -V | tail -n 1)"
+          nodebin=${nodebin:-node}
+          "$nodebin" --version
+          result=0
+          for module in linen-board calendar; do
+            report="$RUNNER_TEMP/$module.tap"
+            "$nodebin" --experimental-sqlite --test --test-reporter=tap "test/site-$module.test.mjs" > "$report" 2>&1 || result=1
+            echo "SUITE_MODULE $module"
+            grep -E '^(# (tests|pass|fail|skipped|cancelled|todo) [0-9]+$|(not )?ok [0-9]+ - H(5|11):)' "$report" || true
+            grep -oE '(ERR_[A-Z_]+|[[:alnum:]]+Error|site-[[:alnum:]-]+\.test\.mjs:[0-9]+)' "$report" | sort -u | head -15 || true
+            expected=3
+            if [ "$module" = calendar ]; then expected=4; fi
+            grep -qx "# tests $expected" "$report" && grep -qx "# pass $expected" "$report" && grep -qx "# skipped 0" "$report" || result=1
+          done
+          exit "$result"
+      - name: Clean temporary working copies
+        if: always()
+        run: |
+          rm -rf -- "$GITHUB_WORKSPACE/qa/suite-site-3ed42b0e/"
+          rm -f -- "$RUNNER_TEMP/linen-board.tap" "$RUNNER_TEMP/calendar.tap"
