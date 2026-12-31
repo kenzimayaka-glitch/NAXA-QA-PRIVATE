@@ -1,193 +1,252 @@
-name: ZippLe public UI diagnostics
+name: ZippLe voluntary links on Android
 on:
   push:
     branches: ['qa/zipple-ui-public-4ddc25c2']
     paths: ['.github/workflows/zipple-public-ui.yml']
 permissions: {}
 jobs:
-  public-ui:
+  lab:
     if: github.repository == 'kenzimayaka-glitch/NAXA-QA-PRIVATE' && github.event.repository.private == false
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [26, 35]
     runs-on: ubuntu-24.04
-    timeout-minutes: 6
+    timeout-minutes: 19
     steps:
-      - name: Run isolated UI helpers with synthetic inputs
+      - name: Offline sample UI with test-only handlers
+        env:
+          API: ${{ matrix.api }}
         shell: bash
         run: |
           set -euo pipefail
           work=$(mktemp -d)
-          trap 'rm -rf "$work"' EXIT
           cd "$work"
-          cat > Checks.kt <<'KOTLIN'
-          package zipple.ui.sample
-          import kotlin.math.*
-          import org.json.JSONArray
-          import org.json.JSONObject
-          
-          // Static test inputs, no permission or business logic.
-          private data class Tab(val id:String)
-          private val portalPages=listOf("tickets","team","intelligence","profile","planning","notifications","hr","objectives","training","incidents").map(::Tab)
-          
-          internal fun inboxDestination(raw:String, availableRoutes:Set<String>):String? {
-              val route=when(raw){
-                  "station" -> "stations"
-                  "erp" -> "bulk3"
-                  "cash","crm","billing" -> raw
-                  else -> portalPages.firstOrNull { it.id==raw }?.id ?: return null
-              }
-              return route.takeIf { it in availableRoutes }
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          export ANDROID_SERIAL=emulator-5554
+          cleanup() { if test -n "${avdpid:-}"; then adb -s emulator-5554 emu kill >/dev/null 2>&1 || true; fi; rm -rf "$work"; }
+          trap cleanup EXIT
+          img="system-images;android-$API;default;x86_64"
+          echo "TOOLS $API"
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "emulator" "$img" > sdk.log 2>&1 || { echo SDK_UNAVAILABLE; exit 1; }
+          echo no | avdmanager create avd -n uiSample -k "$img" --force > avd.log 2>&1 || { echo AVD_UNAVAILABLE;exit 1; }
+          accel=off
+          if [[ -r /dev/kvm && -w /dev/kvm ]] && emulator -accel-check >/dev/null 2>&1;then accel=on;fi
+          echo "BOOT accel=$accel"
+          adb start-server
+          emulator -avd uiSample -accel "$accel" -port 5554 -no-window -gpu swiftshader_indirect -no-boot-anim -no-snapshot -noaudio -no-metrics -memory 2400 -cores 2 > emulator.log 2>&1 &
+          avdpid=$!
+          mkdir -p source/src/main/assets
+          cat > links.tsx <<'TS'
+          import React,{useState} from 'react'
+          import {renderToStaticMarkup} from 'react-dom/server'
+          const brands={facebook:"Facebook",instagram:"Instagram",tiktok:"TikTok",whatsapp:"WhatsApp"}
+          const officialMarks:Readonly<Partial<Record<string,string>>> = Object.freeze({})
+          const names:Record<string,string>=brands
+          function BrandLabel({network,fallback}:{network:string,fallback:string}){
+           const [broken,hide]=useState(false)
+           const src=officialMarks[network]
+           return src&&!broken?<img src={src} width="24" height="24" alt="" aria-hidden="true"
+             onError={()=>hide(true)}/>:<bdi>{fallback}</bdi>
           }
-          
-          internal fun allergenSummary(item:JSONObject,ar:Boolean,en:Boolean,guest:Boolean=false):String {
-              val check=when {
-                  guest && ar -> "تأكد من مسببات الحساسية مع الموظفين."
-                  guest && en -> "Check allergens with staff."
-                  guest -> "Vérifiez les allergènes auprès du personnel."
-                  ar -> "تحقق من مسببات الحساسية مع المطبخ"
-                  en -> "Check allergens with the kitchen"
-                  else -> "Allergènes à vérifier en cuisine"
-              }
-              val raw=item.opt("allergens")
-              val source=when(raw){
-                  is String -> {
-                      val s=raw.trim()
-                      if(s.startsWith("[") && s.endsWith("]"))runCatching{JSONArray(s)}.getOrNull() ?: return check
-                      else JSONArray().put(s)
-                  }
-                  is JSONArray -> raw
-                  else -> return check
-              }
-              val names=mutableListOf<String>()
-              var incomplete=false
-              for(i in 0 until source.length()){
-                  val value=source.opt(i)
-                  val name=when(value){
-                      is String -> value.trim()
-                      is JSONObject -> (value.opt("name") as? String)?.trim()
-                      else -> null
-                  }
-                  if(name.isNullOrBlank() || name.equals("null",true) || name.startsWith("{") || name=="[]"){
-                      incomplete=true
-                  }else names.add(name)
-              }
-              if(names.isEmpty())return check
-              val title=if(ar)"مسببات الحساسية" else if(en)"Allergens" else "Allergènes"
-              return title+" · "+names.joinToString(if(ar)"، " else ", ")+if(incomplete)" · "+check else ""
+          function Links(){
+           const t=(fr:string,eng:string,ar:string)=>fr
+           const profiles:Record<string,string>=Object.fromEntries(Object.keys(brands).map(k=>[k,"https://"+k+".example.invalid/ui/demo"]))
+           const socials=Object.keys(profiles).filter(k=>k!=="whatsapp")
+           const invite=t("Voir l’invitation au groupe WhatsApp","View the WhatsApp group invitation","عرض دعوة مجموعة WhatsApp")
+           return <section>
+             {socials.length>0&&<nav aria-label={t("Suivez-nous","Follow us","تابعونا")}
+               style={{display:"flex",flexWrap:"wrap",alignItems:"center",gap:"0.75rem",width:"100%"}}>
+              <strong style={{flexBasis:"100%"}}>{t("Suivez-nous","Follow us","تابعونا")}</strong>
+              {socials.map(k=><a key={k} style={{padding:"12px",justifyContent:"center",minWidth:"48px"}} href={profiles[k]} rel="noopener noreferrer nofollow" referrerPolicy="no-referrer" target="_blank"
+                aria-label={t("Ouvrir la page "+names[k],"Open "+names[k]+" profile","فتح صفحة "+names[k])}>
+                <BrandLabel network={k} fallback={names[k]}/></a>)}
+             </nav>}
+             {profiles.whatsapp&&<div style={{minWidth:0,maxWidth:"100%"}}>
+              <a href={profiles.whatsapp} target="_blank" rel="noopener noreferrer nofollow" referrerPolicy="no-referrer"
+                 aria-label={invite} aria-describedby="zp-wa-choice"><BrandLabel network="whatsapp" fallback={invite}/></a>
+              <p id="zp-wa-choice">{t("Vous décidez dans WhatsApp si vous rejoignez le groupe. Les membres pourront alors voir votre numéro.",
+                "You decide in WhatsApp whether to join. Group members may then see your phone number.",
+                "تختار داخل WhatsApp ما إذا كنت تريد الانضمام. عند الانضمام قد يظهر رقم هاتفك لأعضاء المجموعة.")}</p>
+             </div>}
+           </section>
           }
-          
-          internal data class ServingPose(val x:Float,val y:Float,val z:Float,val size:Float,val height:Float){
-              fun lift(dy:Float)=copy(y=y+dy,size=0f,height=0f)
-              fun mix(other:ServingPose,t:Float)=ServingPose(
-                  x+(other.x-x)*t,y+(other.y-y)*t,z+(other.z-z)*t,
-                  size+(other.size-size)*t,height+(other.height-height)*t)
+          const html=renderToStaticMarkup(<Links/>)
+          if((html.match(/<a /g)||[]).length!==4)throw Error("links")
+          console.log('<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src \'none\';style-src \'unsafe-inline\'"></head><body>'+html+'</body></html>')
+          TS
+          npm install --no-save --no-fund --no-audit --ignore-scripts react@18.3.1 react-dom@18.3.1 esbuild@0.25.12 >/dev/null
+          node_modules/.bin/esbuild links.tsx --platform=node --format=cjs --outfile=links.cjs
+          node links.cjs >source/src/main/assets/links.html
+          sha256sum links.tsx source/src/main/assets/links.html
+          cat >settings.gradle <<'GR'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name='FictitiousLinks'
+          include ':source',':browser',':handler'
+          GR
+          cat >build.gradle <<'GR'
+          plugins { id 'com.android.application' version '8.7.3' apply false }
+          subprojects {
+            apply plugin:'com.android.application'
+            def key=project.name
+            android {
+              namespace "lab.links.$key"
+              compileSdk 35
+              defaultConfig { applicationId "lab.links.$key"; minSdk 26; targetSdk 35; versionCode 1; versionName "lab" }
+            }
           }
-          
-          internal fun servingLayout(base:String,count:Int,tray:Boolean,spread:Float):List<ServingPose>{
-              val layers=count-1
-              return List(count){i->
-                  val a=(i-1)*2*PI/max(1,layers)
-                  val r=if(layers<=4).415f else .50f
-                  when {
-                      tray->{
-                          val cols=minOf(3,if(count==4)2 else count)
-                          val row=i/cols
-                          val width=minOf(cols,count-row*cols)
-                          val x=(i%cols-(width-1)/2f)*1.65f
-                          val z=if(count<=cols)0f else (row-.5f)*1.65f
-                          val k=when(cols){1->.86f;2->.37f;else->.263f}
-                          ServingPose(x*k*(1+.16f*spread),-.09f+spread*(i%cols)*.15f,z*k*(1+.16f*spread),k,k)
-                      }
-                      base=="bun"->{
-                          val step=min(.15f,.51f/max(1,count-2))*(1f+.7f*spread)
-                          val start=-.24f-(count-2)*step*.43f
-                          val edge=i==0||i==count-1
-                          ServingPose(0f,if(i==0)start else start+.115f+(i-1)*step+spread*.075f,0f,
-                              if(edge)1f else .69f,if(edge)1f else step*1.65f)
-                      }
-                      i==0->{
-                          val glass=base in setOf("water","juice","hibiscus","soda")
-                          val size=if(layers==0||base=="bowl")1f else .58f
-                          ServingPose(0f,if(glass)0f else -.09f,0f,size,size)
-                      }
-                      else->{
-                          val k=if(layers<=4).33f else .22f
-                          val distance=r*(1f+.35f*spread)
-                          ServingPose(cos(a).toFloat()*distance,(if(base=="bowl").02f else -.055f)+spread*(.12f+.08f*(i%3)),
-                              sin(a).toFloat()*distance,k,k)
-                      }
+          GR
+          mkdir -p source/src/main/java
+          cat >source/src/main/java/Gate.java <<'JAVA'
+          package lab.links.source;
+          import android.app.Activity;
+          import android.os.*;
+          import android.webkit.*;
+          import android.view.MotionEvent;
+          import android.content.Intent;
+          import android.content.pm.*;
+          import android.net.Uri;
+          import android.util.Log;
+          public class Gate extends Activity {
+            WebView w; boolean touched,seen; int n; String marker,expected; int tries;
+            void event(String s){Log.i("UiCase",marker+" "+s);}
+            @Override public void onCreate(Bundle state) {
+              super.onCreate(state);
+              n=getIntent().getIntExtra("index",-1);
+              marker=getIntent().getStringExtra("marker");
+              if(n<0||n>=4||marker==null||!marker.matches("[ab][0-3]")){finish();return;}
+              expected="https://"+new String[]{"facebook","instagram","tiktok","whatsapp"}[n]+".example.invalid/ui/demo";
+              w=new WebView(this); setContentView(w);
+              w.getSettings().setJavaScriptEnabled(true);
+              w.getSettings().setBlockNetworkLoads(true);
+              w.getSettings().setAllowContentAccess(false);
+              w.getSettings().setSupportMultipleWindows(false);
+              w.setWebViewClient(new WebViewClient(){
+                @Override public void onPageFinished(WebView v,String u){
+                  if(u.equals("file:///android_asset/links.html")) w.postDelayed(()->locate(),350);
+                }
+                @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest req) {
+                  if(!touched||seen||!req.isForMainFrame()||!req.hasGesture()||!expected.equals(req.getUrl().toString())){
+                    event("INVALID");return true;
                   }
-              }
+                  seen=true;
+                  event("GESTURE_OK");
+                  Intent i=new Intent(Intent.ACTION_VIEW,Uri.parse(expected)).addCategory(Intent.CATEGORY_BROWSABLE);
+                  ResolveInfo r=getPackageManager().resolveActivity(i,PackageManager.MATCH_DEFAULT_ONLY);
+                  if(r==null||r.activityInfo==null){event("NO_HANDLER");return true;}
+                  String pkg=r.activityInfo.packageName;
+                  if(!("lab.links.browser".equals(pkg)||"lab.links.handler".equals(pkg))){event("SYSTEM_OR_OTHER");return true;}
+                  i.putExtra("marker",marker);
+                  startActivity(i);
+                  event("SENT");
+                  return true;
+                }
+              });
+              w.loadUrl("file:///android_asset/links.html");
+            }
+            void locate(){
+              if(touched||isFinishing())return;
+              if(++tries>28){event("NO_ANCHOR");return;}
+              w.evaluateJavascript("(function(){var a=document.links["+n+"];if(!a||a.href!=='"+expected+"'||a.target!=='_blank'||!a.relList.contains('noreferrer')||!a.relList.contains('noopener')||!a.getAttribute('aria-label'))return null;a.scrollIntoView();var r=a.getBoundingClientRect();return [(r.left+r.right)/2/innerWidth,(r.top+r.bottom)/2/innerHeight]})()",s->{
+                if(s==null||s.equals("null")||w.getWidth()==0){w.postDelayed(()->locate(),250);return;}
+                try {
+                  org.json.JSONArray p=new org.json.JSONArray(s);
+                  float x=(float)p.getDouble(0)*w.getWidth(),y=(float)p.getDouble(1)*w.getHeight();
+                  if(!(x>0&&x<w.getWidth()&&y>0&&y<w.getHeight())){event("BOUNDS");return;}
+                  w.postDelayed(()->{
+                    if(touched||isFinishing())return;
+                    touched=true;
+                    long start=SystemClock.uptimeMillis();
+                    press(start,MotionEvent.ACTION_DOWN,x,y);
+                    w.postDelayed(()->press(start,MotionEvent.ACTION_UP,x,y),80);
+                  },220);
+                }catch(Exception ex){event("BOUNDS");}
+              });
+            }
+            void press(long t,int action,float x,float y){
+              MotionEvent e=MotionEvent.obtain(t,SystemClock.uptimeMillis(),action,x,y,0);
+              e.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);w.dispatchTouchEvent(e);e.recycle();
+            }
           }
-          
-          fun main(){
-              val links=mapOf("station" to "stations","erp" to "bulk3","cash" to "cash","crm" to "crm","billing" to "billing","tickets" to "tickets","team" to "team","intelligence" to "intelligence")
-              var checks=0
-              val ids=links.values.toList()
-              val unknown=listOf("", " ", "not-a-route", "CASH", "cash ", "stations", "bulk3", "https://example.invalid/")
-              for(mask in 0..255){
-                  val allowed=ids.filterIndexed{i,_->mask and (1 shl i)!=0}.toSet()
-                  for((raw,goal) in links){
-                      check(inboxDestination(raw,allowed)==goal.takeIf{it in allowed})
-                      check(inboxDestination(raw,allowed-goal)==null)
-                      checks+=2
-                  }
-                  unknown.forEach{check(inboxDestination(it,allowed+it)==null);checks++}
+          JAVA
+          cat >source/src/main/AndroidManifest.xml <<'XML'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+           <queries><package android:name="lab.links.browser"/><package android:name="lab.links.handler"/></queries>
+           <application android:label="Sample" android:testOnly="true" android:allowBackup="false" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+            <activity android:name=".Gate" android:exported="true" android:noHistory="true"/>
+           </application>
+          </manifest>
+          XML
+          cat >Echo.java <<'JAVA'
+          package lab.links.PROBE;
+          public class Echo extends android.app.Activity {
+            @Override public void onCreate(android.os.Bundle state){
+              super.onCreate(state);
+              android.content.Intent i=getIntent();
+              String mark=i.getStringExtra("marker");
+              if(mark!=null&&mark.matches("[ab][0-3]")&&android.content.Intent.ACTION_VIEW.equals(i.getAction())&&i.hasCategory(android.content.Intent.CATEGORY_BROWSABLE)){
+                String name=new String[]{"facebook","instagram","tiktok","whatsapp"}[mark.charAt(1)-'0'];
+                if(("https://"+name+".example.invalid/ui/demo").equals(i.getDataString()))android.util.Log.i("UiCase",mark+" PROBE_OK");
               }
-              println("INBOX_HELPER_OK checks="+checks+" synthetic destination sets=256")
-              var labels=0
-              for(lang in listOf("fr","en","ar"))for(guest in listOf(false,true)){
-                  val ar=lang=="ar";val en=lang=="en"
-                  val fallback=when(lang){
-                      "ar"->if(guest)"تأكد من مسببات الحساسية مع الموظفين." else "تحقق من مسببات الحساسية مع المطبخ"
-                      "en"->if(guest)"Check allergens with staff." else "Check allergens with the kitchen"
-                      else->if(guest)"Vérifiez les allergènes auprès du personnel." else "Allergènes à vérifier en cuisine"
-                  }
-                  val title=when(lang){"ar"->"مسببات الحساسية";"en"->"Allergens";else->"Allergènes"}+" · "
-                  val both=title+(if(ar)"A، B" else "A, B")
-                  val two=JSONArray().put("A").put(JSONObject().put("name","B"))
-                  val samples=listOf(null to fallback,JSONObject.NULL to fallback,"" to fallback,"[]" to fallback,JSONArray() to fallback,
-                      "A" to title+"A",two to both,two.toString() to both,
-                      JSONArray().put("A").put(JSONObject.NULL) to title+"A · "+fallback,
-                      JSONArray().put(JSONObject().put("irrelevant",1)) to fallback)
-                  for((raw,expected) in samples){
-                      val item=JSONObject()
-                      if(raw!=null)item.put("allergens",raw)
-                      val before=item.toString()
-                      check(allergenSummary(item,ar,en,guest)==expected)
-                      check(item.toString()==before)
-                      labels++
-                  }
-              }
-              println("ALLERGEN_HELPER_OK cases="+labels+" languages=3")
-              var poses=0
-              for(key in listOf("bun","bowl","water","fish","juice","rice","tray")){
-                  val tray=key=="tray"
-                  for(n in (if(tray)1..6 else if(key=="bun")2..12 else 1..11)){
-                      val a=servingLayout(key,n,tray,0f)
-                      val b=servingLayout(key,n,tray,1f)
-                      check(a.size==n&&b.size==n)
-                      for(i in a.indices)for(t in listOf(.0f,.17f,.45f,.81f,1f)){
-                          val p=a[i].mix(b[i],t)
-                          val back=p.mix(a[i],1f)
-                          check(listOf(p.x,p.y,p.z,p.size,p.height).all{it.isFinite()})
-                          check(p.size>0f&&p.height>0f)
-                          check(abs(back.x-a[i].x)<.00001f&&abs(back.y-a[i].y)<.00001f&&abs(back.z-a[i].z)<.00001f)
-                          poses++
-                      }
-                  }
-              }
-              println("LAYOUT_MATH_OK poses="+poses+" JVM only, no EGL or UI")
+              finish();
+            }
           }
-          KOTLIN
-          sha256sum Checks.kt
-          curl -fsS --max-time 35 https://repo.maven.apache.org/maven2/com/vaadin/external/google/android-json/0.0.20131108.vaadin1/android-json-0.0.20131108.vaadin1.jar -o android-json.jar
-          sha256sum android-json.jar
-          if command -v kotlinc >/dev/null; then
-            kotlinc Checks.kt -cp android-json.jar -include-runtime -d checks.jar
-            java -cp checks.jar:android-json.jar zipple.ui.sample.ChecksKt
-          else
-            lib="$(dirname "$(dirname "$(readlink -f "$(command -v gradle)")")")/lib"
-            std=$(find "$lib" -name 'kotlin-stdlib-[0-9]*.jar' | head -1)
-            test -f "$std"
-            java -cp "$lib/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -cp "$std:android-json.jar" -d checks.jar Checks.kt
-            java -cp "checks.jar:$std:android-json.jar" zipple.ui.sample.ChecksKt
-          fi
+          JAVA
+          python3 - <<'PY'
+          from pathlib import Path
+          for role in ['browser','handler']:
+              folder=Path(role,'src/main')
+              (folder/'java').mkdir(parents=True)
+              (folder/'java/Echo.java').write_text(Path('Echo.java').read_text().replace('PROBE',role))
+              hosts=['facebook','instagram','tiktok','whatsapp'] if role=='handler' else ['']
+              filters=''
+              for host in hosts:
+                  attr='android:host="'+host+'.example.invalid" android:path="/ui/demo"' if host else ''
+                  extra='' if host else '<data android:scheme="http"/>'
+                  filters+='<intent-filter><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.DEFAULT"/><category android:name="android.intent.category.BROWSABLE"/><data android:scheme="https" '+attr+'/>'+extra+'</intent-filter>'
+              (folder/'AndroidManifest.xml').write_text('<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application android:allowBackup="false" android:testOnly="true" android:label="Fixture '+role+'"><activity android:name=".Echo" android:exported="true">'+filters+'</activity></application></manifest>')
+          PY
+          curl -fsSL --max-time 120 https://services.gradle.org/distributions/gradle-8.10.2-bin.zip -o gradle.zip
+          curl -fsSL --max-time 30 https://services.gradle.org/distributions/gradle-8.10.2-bin.zip.sha256 -o gradle.sha
+          echo "$(cat gradle.sha)  gradle.zip" | sha256sum -c -
+          unzip -q gradle.zip
+          ./gradle-8.10.2/bin/gradle --no-daemon --max-workers=2 --console=plain assembleDebug > build.log 2>&1 || { grep -E '(^\* What went|^Execution failed|^> |error:|^Plugin )' build.log | head -10; exit 1; }
+          echo DEBUG_FIXTURES_READY
+          for i in $(seq 1 160); do
+            kill -0 "$avdpid" || { echo EMULATOR_EXITED;grep -E 'ERROR|FATAL' emulator.log | head -3;exit 1; }
+            if [[ "$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]];then break;fi
+            sleep 3
+          done
+          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+          test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = "$API"
+          [[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" == 1 || "$(adb shell getprop ro.boot.qemu | tr -d '\r')" == 1 ]]
+          echo "AVD_READY $API"
+          python3 - <<'PY'
+          import subprocess,time
+          def adb(*a):
+              return subprocess.check_output(['adb','-s','emulator-5554',*a],text=True,timeout=75,stderr=subprocess.DEVNULL).strip()
+          def install(kind):
+              assert "Success" in adb("install","-t",kind+"/build/outputs/apk/debug/"+kind+"-debug.apk")
+          install("source")
+          install("browser")
+          def installed():return 'package:lab.links.handler' in adb('shell','pm','list','packages','lab.links.handler').splitlines()
+          for mode in ('a','b'):
+              if mode=='b':install("handler")
+              assert installed()==(mode=='b')
+              for i in range(4):
+                  mark=mode+str(i)
+                  adb('shell','am','start','-W','-n','lab.links.source/.Gate','--ei','index',str(i),'--es','marker',mark)
+                  result=[]
+                  for _ in range(40):
+                      time.sleep(.6)
+                      rows=adb('logcat','-d','-v','raw','-s','UiCase:I','*:S').splitlines()
+                      result=[l[3:] for l in rows if l.startswith(mark+" ")]
+                      if any(t not in ('GESTURE_OK','SENT') for t in result):break
+                  valid=result.count('GESTURE_OK')==1 and 'INVALID' not in result
+                  end=[t for t in result if t in ('browser_OK','handler_OK')]
+                  outcome=end[0] if valid and len(end)==1 else ('SYSTEM' if 'SYSTEM_OR_OTHER' in result else 'NONE')
+                  print('CASE',mode,i,'gesture',int(valid),'receipt',outcome,flush=True)
+                  adb('shell','am','force-stop','lab.links.source')
+          PY
