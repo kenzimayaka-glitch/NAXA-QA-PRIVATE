@@ -33,7 +33,7 @@ jobs:
           0b881a0241cef081e9736b0ddc2f643d228aac9e15eead44d2e239e507783cdd  ranges.tsv
           783afb9a852e86183518da8e541d70f84145a738873289f288a63c7549962643  verify.py
           656d619a531f650f6522c5528d831deb9885330567defed7de3ebf18f8fe177a  src/androidTest/java/qa/choices/BandTest.kt
-          b6b32d25a8eefcc7c188cded3f04776e69341061ba4ec8a0e42822883f5d330d  device.sh
+          5309f6a1ca6f57247d27bacd81a6ec3cf6b548633fe43ad0b4b73e22ecac3bd4  device.sh
           END
           python3 -B verify.py
       - name: Exercise only the two choice strips
