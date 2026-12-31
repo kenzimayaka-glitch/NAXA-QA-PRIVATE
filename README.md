@@ -1,0 +1,2 @@
+# Visual component test only
+Synthetic UI harness. Nine generated fictional workshop interiors and objects, no customers or real records. No release application or authentication. The tests cover the extracted photo selector, rendering, nested scroll, header and label resources. Fixture navigation and wordmark are placeholders. No inference about installed production apps or actual voice output.
