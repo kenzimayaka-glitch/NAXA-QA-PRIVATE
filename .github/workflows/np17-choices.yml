@@ -1,0 +1,41 @@
+name: NP17 WorkChoices · isolated Android 35
+on:
+  push:
+    branches: ['qa/np17-choices-909c0449']
+    paths: ['qa/np17-choices/**', '.github/workflows/np17-choices.yml']
+permissions:
+  contents: read
+jobs:
+  band:
+    if: github.repository == 'kenzimayaka-glitch/NAXA-QA-PRIVATE' && github.event.repository.private == false && github.ref == 'refs/heads/qa/np17-choices-909c0449'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 23
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          sparse-checkout: qa/np17-choices
+      - name: Check the exact UI slices before building
+        working-directory: qa/np17-choices
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(find . -type f | wc -l)" = 10
+          test -z "$(find . -type l -print -quit)"
+          sha256sum -c - <<'END'
+          25cd14218b21183dcc889cdb18fb526a9ad1fe8acbeb4c5dfbfb0a9cd84d8659  settings.gradle
+          686638eeddb310ba99dbd30964d3bdf78c84fe7fcce0f816b27f8d80341772f2  gradle.properties
+          67e6263ca434f1ef2e766d649e2afdf3e93e05e96b873a44bc22e2e3d1f4b6b6  build.gradle
+          0a70273e3813c7b79643ada4229c74920201a7f4f7a8951a41f3c0ec3564d06e  src/main/AndroidManifest.xml
+          22b7ee51d5810668b6ca66558ba8f257ee9b5a7211d64910cee279ae130689ed  src/main/java/qa/choices/Host.kt
+          abdb892f0ee37dd3e5aae0fba6798cd8015f90063349a36e5d7363627a57a058  src/main/java/qa/choices/Choices.kt
+          0b881a0241cef081e9736b0ddc2f643d228aac9e15eead44d2e239e507783cdd  ranges.tsv
+          783afb9a852e86183518da8e541d70f84145a738873289f288a63c7549962643  verify.py
+          656d619a531f650f6522c5528d831deb9885330567defed7de3ebf18f8fe177a  src/androidTest/java/qa/choices/BandTest.kt
+          775dd6900239cc059bbe7f70819c1fc78580c402664172b16baf642d463b23d7  device.sh
+          END
+          python3 -B verify.py
+      - name: Exercise only the two choice strips
+        working-directory: qa/np17-choices
+        run: bash device.sh statusFr periodFr statusAr
