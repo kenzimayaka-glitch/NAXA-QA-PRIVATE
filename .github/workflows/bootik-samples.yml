@@ -60,6 +60,7 @@ jobs:
       - name: Component assertions on two disposable emulators
         env:
           ANDROID_SERIAL: emulator-5554
+          ANDROID_I_WANT_MY_TCG: 'yes'
         run: |
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
           export ANDROID_AVD_HOME="$RUNNER_TEMP/bootik-avd"
@@ -70,7 +71,7 @@ jobs:
             echo no | avdmanager create avd -f -n "sample$api" --path "$ANDROID_AVD_HOME/sample$api.avd" -k "system-images;android-$api;google_apis;x86_64" --device pixel_2 > /tmp/avd.log 2>&1 || { tail -3 /tmp/avd.log; exit 1; }
             sed -i -e 's/^hw.lcd.width *=.*/hw.lcd.width=720/' -e 's/^hw.lcd.height *=.*/hw.lcd.height=1280/' -e 's/^hw.lcd.density *=.*/hw.lcd.density=280/' "$ANDROID_AVD_HOME/sample$api.avd/config.ini"
             "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx "sample$api"
-            cmd=("$ANDROID_HOME/emulator/emulator" -avd "sample$api" -port 5554 -memory 2048 -cores 3 -no-snapshot -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -camera-back none -camera-front none)
+            cmd=("$ANDROID_HOME/emulator/emulator" -avd "sample$api" -port 5554 -memory 2048 -cores 3 -no-snapshot -no-metrics -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -camera-back none -camera-front none)
             adb start-server
             if test -r /dev/kvm && test -w /dev/kvm; then
               "${cmd[@]}" >/tmp/sim.log 2>&1 &
