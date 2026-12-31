@@ -1,4 +1,4 @@
-name: ZippLe Android preview lifecycle
+name: ZippLe layout at 200 percent
 on:
   push:
     branches: ['qa/zipple-ui-public-4ddc25c2']
@@ -12,9 +12,9 @@ jobs:
       matrix:
         api: [26, 35]
     runs-on: ubuntu-24.04
-    timeout-minutes: 23
+    timeout-minutes: 19
     steps:
-      - name: Run isolated Compose preview on a blank GLES surface
+      - name: Compose semantics and text layout with simulated Android SDK
         env:
           API: ${{ matrix.api }}
         shell: bash
@@ -24,209 +24,189 @@ jobs:
           cd "$work"
           export JAVA_HOME="$JAVA_HOME_17_X64"
           export PATH="$JAVA_HOME/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
-          export ANDROID_SERIAL=emulator-5554
-          export ANDROID_USER_HOME="$work/sdk-home"
-          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
-          mkdir -p "$ANDROID_AVD_HOME"
-          cleanup() { if test -n "${avdpid:-}"; then adb -s emulator-5554 emu kill >/dev/null 2>&1 || true; fi; rm -rf "$work"; }
-          trap cleanup EXIT
-          img="system-images;android-$API;default;x86_64"
-          echo "TOOLS $API"
-          sdkmanager "platforms;android-35" "build-tools;35.0.0" "emulator" "$img" > sdk.log 2>&1 || { echo SDK_UNAVAILABLE; exit 1; }
-          avdmanager create avd --name zplab --device pixel_2 --package "$img" --path "$ANDROID_AVD_HOME/zplab.avd" --force </dev/null > avd.log 2>&1 || { echo AVD_UNAVAILABLE; tail -5 avd.log;exit 1; }
-          if [[ ! -s "$ANDROID_AVD_HOME/zplab.ini" || ! -s "$ANDROID_AVD_HOME/zplab.avd/config.ini" ]]; then
-            echo AVD_INCOMPLETE; tail -5 avd.log;exit 1
-          fi
-          emulator -list-avds | grep -x zplab
-          accel=off
-          if [[ -r /dev/kvm && -w /dev/kvm ]] && emulator -accel-check >/dev/null 2>&1;then accel=on;fi
-          if [[ "$accel" == off ]];then export ANDROID_I_WANT_MY_TCG=yes;fi
-          echo "BOOT accel=$accel"
-          adb start-server
-          emulator -avd zplab -accel "$accel" -port 5554 -no-window -gpu swiftshader_indirect -no-boot-anim -no-snapshot -noaudio -no-metrics -memory 2400 -cores 2 -skin 540x960 -camera-back none -camera-front none > emulator.log 2>&1 &
-          avdpid=$!
-          mkdir -p scene/src/main/java
-          cat >scene/src/main/java/Sample.kt <<'KT'
+          trap 'rm -rf "$work"' EXIT
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" > sdk.log 2>&1 || { echo SDK_UNAVAILABLE; exit 1; }
+          mkdir -p scene/src/main scene/src/test/java
+          cat > scene/src/test/java/Readability.kt <<'KT'
           package lab.scene
-          
-          import android.content.Context
-          import android.content.Intent
-          import android.opengl.GLSurfaceView
-          import android.opengl.GLES20
-          import android.os.Bundle
-          import android.util.Log
-          import androidx.activity.ComponentActivity
-          import androidx.activity.compose.setContent
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.foundation.shape.RoundedCornerShape
+          import androidx.compose.material3.*
           import androidx.compose.runtime.*
-          import androidx.compose.ui.viewinterop.AndroidView
-          import androidx.compose.ui.platform.LocalContext
-          import androidx.lifecycle.findViewTreeLifecycleOwner
-          import javax.microedition.khronos.egl.EGLConfig
-          import javax.microedition.khronos.opengles.GL10
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.platform.LocalDensity
+          import androidx.compose.ui.platform.LocalLayoutDirection
+          import androidx.compose.ui.semantics.SemanticsActions
+          import androidx.compose.ui.test.*
+          import androidx.compose.ui.test.junit4.createComposeRule
+          import androidx.compose.ui.text.TextLayoutResult
+          import androidx.compose.ui.unit.*
+          import org.json.*
+          import org.junit.*
+          import org.junit.runner.RunWith
+          import org.robolectric.RobolectricTestRunner
+          import org.robolectric.annotation.Config
+          import org.robolectric.annotation.GraphicsMode
           
-          private fun report(msg:String)=Log.i("FrameUiLab",msg)
-          private object Probe {
-              @Volatile var allow=false
-              @Volatile var surfaces=0
-              @Volatile var frames=0
-          }
-          class Cover:android.app.Activity(){
-              override fun onCreate(savedInstanceState:Bundle?){
-                  super.onCreate(savedInstanceState)
-                  val duration=if(intent.getBooleanExtra("long",false))16500L else 1500L
-                  window.decorView.postDelayed({Probe.allow=true;finish()},duration)
+          // Static test inputs, no permission or business logic.
+          private data class Tab(val id:String)
+          private val portalPages=listOf("tickets","team","intelligence","profile","planning","notifications","hr","objectives","training","incidents").map(::Tab)
+          
+          internal fun inboxDestination(raw:String, availableRoutes:Set<String>):String? {
+              val route=when(raw){
+                  "station" -> "stations"
+                  "erp" -> "bulk3"
+                  "cash","crm","billing" -> raw
+                  else -> portalPages.firstOrNull { it.id==raw }?.id ?: return null
               }
-          }
-          class Sample:ComponentActivity(){
-              override fun onCreate(state:Bundle?){
-                  super.onCreate(state)
-                  setContent { Lab() }
-              }
-          }
-          private class DishFrame
-          private class DishRenderer(start:DishFrame,private val firstFrame:(Long)->Unit,private val fail:()->Unit):GLSurfaceView.Renderer {
-              private var pending=true
-              // Called through queueEvent on the GL thread only.
-              private var cycle=0L
-              fun requireVisibleFrame(next:Long){
-                  cycle=next
-                  pending=true
-              }
-              override fun onSurfaceCreated(gl:GL10?,config:EGLConfig?){
-                  pending=true
-                  Probe.surfaces++
-              }
-              override fun onSurfaceChanged(gl:GL10?,width:Int,height:Int){GLES20.glViewport(0,0,width,height)}
-              override fun onDrawFrame(gl:GL10?){
-                  GLES20.glClearColor(0.08f,0.16f,0.30f,1f)
-                  GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
-                  val visible=Probe.allow
-                  if(GLES20.glGetError()!=GLES20.GL_NO_ERROR){fail()}
-                  else if(pending&&visible){
-                      pending=false
-                      Probe.frames++
-                      firstFrame(cycle)
-                  }
-              }
-          }
-          private class DishView(ctx:Context,mesh:DishFrame,firstFrame:()->Unit,fail:()->Unit):GLSurfaceView(ctx){
-              private var cycle=0L
-              private val scene=DishRenderer(mesh,{rendered->
-                  post{if(rendered==cycle)firstFrame()}
-              }){post{fail()}}
-              fun pausePreview(){
-                  cycle++
-                  onPause()
-              }
-              fun resumePreview(){
-                  val next=++cycle
-                  queueEvent{scene.requireVisibleFrame(next)}
-                  onResume()
-                  requestRender()
-              }
-              init{
-                  setEGLContextClientVersion(2)
-                  setRenderer(scene)
-                  renderMode=RENDERMODE_WHEN_DIRTY
-              }
-          }
-          @Composable private fun Lab(){
-              val ctx=LocalContext.current
-              val owner=androidx.compose.ui.platform.LocalView.current.findViewTreeLifecycleOwner()
-                  ?: ctx as? androidx.lifecycle.LifecycleOwner
-              val ready=remember{DishFrame()}
-              var stage by remember{mutableIntStateOf(0)}
-              var seenPause by remember{mutableStateOf(false)}
-              var prior by remember{mutableIntStateOf(0)}
-              var previousFrames by remember{mutableIntStateOf(0)}
-              var previousSurfaces by remember{mutableIntStateOf(0)}
-              var failed by remember{mutableStateOf(false)}
-              var drawn by remember{mutableStateOf(false)}
-              var view by remember{mutableStateOf<DishView?>(null)}
-                  val lifecycle=owner?.lifecycle
-                  var active by remember(lifecycle){mutableStateOf(false)}
-                  var attempt by remember{mutableLongStateOf(0L)}
-                  DisposableEffect(view,lifecycle,failed){
-                      val surface=view.takeUnless{failed}
-                      fun pause(){
-                          active=false
-                          drawn=false
-                          surface?.pausePreview()
-                      }
-                      fun resume(){
-                          attempt++
-                          drawn=false
-                          active=true
-                          surface?.resumePreview()
-                      }
-                      val observer=androidx.lifecycle.LifecycleEventObserver{_,event->
-                          when(event){
-                              androidx.lifecycle.Lifecycle.Event.ON_PAUSE->pause()
-                              androidx.lifecycle.Lifecycle.Event.ON_RESUME->resume()
-                              else->Unit
-                          }
-                      }
-                      if(lifecycle!=null){
-                          lifecycle.addObserver(observer)
-                          if(!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)){
-                              pause()
-                          }
-                      }else if(!failed)failed=true
-                      onDispose{lifecycle?.removeObserver(observer)}
-                  }
-                  LaunchedEffect(active,attempt,drawn,failed){
-                      if(!active||drawn||failed)return@LaunchedEffect
-                      val expected=attempt
-                      kotlinx.coroutines.delay(15000)
-                      if(active&&attempt==expected&&!drawn&&!failed){
-                          failed=true
-                          view=null
-                      }
-                  }
-              if(!failed){
-                                      AndroidView(factory={c->DishView(c,ready,{if(active&&!failed)drawn=true}){failed=true}.also{view=it}},
-                          update={})
-              }
-              DisposableEffect(lifecycle){
-                  val audit=androidx.lifecycle.LifecycleEventObserver{_,e->
-                      if(e==androidx.lifecycle.Lifecycle.Event.ON_STOP && stage in 1..2 && !active && !drawn){
-                          seenPause=true
-                          report("STOPPED "+stage)
-                      }
-                  }
-                  lifecycle?.addObserver(audit)
-                  onDispose{lifecycle?.removeObserver(audit)}
-              }
-              LaunchedEffect(stage,active,drawn,attempt,failed,view,seenPause){
-                  if(failed){report("FAIL_TIMER_OR_SURFACE");return@LaunchedEffect}
-                  if(stage==0 && active && view!=null){
-                      kotlinx.coroutines.delay(750)
-                      if(drawn)return@LaunchedEffect
-                      prior=attempt.toInt()
-                      stage=1
-                      ctx.startActivity(Intent(ctx,Cover::class.java).putExtra("long",true))
-                  }else if((stage==1||stage==2)&&!active&&!drawn){
-                      seenPause=true
-                      report("PAUSED "+stage)
-                  }else if((stage==1||stage==2)&&active&&drawn&&seenPause&&attempt>prior&&Probe.frames>previousFrames){
-                      report("RESUMED "+stage+" surfaces="+Probe.surfaces+" frames="+Probe.frames)
-                      if(stage==1){
-                          previousFrames=Probe.frames
-                          previousSurfaces=Probe.surfaces
-                          prior=attempt.toInt()
-                          seenPause=false
-                          stage=2
-                          ctx.startActivity(Intent(ctx,Cover::class.java))
-                      }else{
-                          stage=3
-                          report(if(Probe.surfaces>previousSurfaces)"PASS_NEW_SURFACE" else "PASS_REUSED_SURFACE")
-                      }
-                  }
-              }
+              return route.takeIf { it in availableRoutes }
           }
           
+          internal fun allergenSummary(item:JSONObject,ar:Boolean,en:Boolean,guest:Boolean=false):String {
+              val check=when {
+                  guest && ar -> "تأكد من مسببات الحساسية مع الموظفين."
+                  guest && en -> "Check allergens with staff."
+                  guest -> "Vérifiez les allergènes auprès du personnel."
+                  ar -> "تحقق من مسببات الحساسية مع المطبخ"
+                  en -> "Check allergens with the kitchen"
+                  else -> "Allergènes à vérifier en cuisine"
+              }
+              val raw=item.opt("allergens")
+              val source=when(raw){
+                  is String -> {
+                      val s=raw.trim()
+                      if(s.startsWith("[") && s.endsWith("]"))runCatching{JSONArray(s)}.getOrNull() ?: return check
+                      else JSONArray().put(s)
+                  }
+                  is JSONArray -> raw
+                  else -> return check
+              }
+              val names=mutableListOf<String>()
+              var incomplete=false
+              for(i in 0 until source.length()){
+                  val value=source.opt(i)
+                  val name=when(value){
+                      is String -> value.trim()
+                      is JSONObject -> (value.opt("name") as? String)?.trim()
+                      else -> null
+                  }
+                  if(name.isNullOrBlank() || name.equals("null",true) || name.startsWith("{") || name=="[]"){
+                      incomplete=true
+                  }else names.add(name)
+              }
+              if(names.isEmpty())return check
+              val title=if(ar)"مسببات الحساسية" else if(en)"Allergens" else "Allergènes"
+              return title+" · "+names.joinToString(if(ar)"، " else ", ")+if(incomplete)" · "+check else ""
+          }
+          
+          private val LocalAccessArabic=staticCompositionLocalOf{false}
+          private class Words(val en:Boolean,val ar:Boolean) {
+              operator fun invoke(fr:String,english:String):String=when {
+                  ar -> when(fr){
+                      "Ouvrir l’espace concerné" -> "فتح المساحة المعنية"
+                      else->error("missing translation")
+                  }
+                  en -> english
+                  else -> fr
+              }
+          }
+          @Composable private fun AllergenSample(item:JSONObject,idx:Int,t:Words){
+              val ar=t.ar
+              val en=t.en
+              when(idx){
+                  0 -> {
+              Text(allergenSummary(item,ar,en),
+                  style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurface)
+                  }
+                  1 -> {
+                  Surface(shape=RoundedCornerShape(12.dp),color=MaterialTheme.colorScheme.errorContainer,
+                      contentColor=MaterialTheme.colorScheme.onErrorContainer){
+                      Text(allergenSummary(item,ar,en),Modifier.fillMaxWidth().padding(10.dp),
+                          style=MaterialTheme.typography.labelLarge)
+                  }
+                  }
+                  else -> {
+              Text(allergenSummary(item,LocalAccessArabic.current,t.en,guest=true))
+                  }
+              }
+          }
+          @RunWith(RobolectricTestRunner::class)
+          @Config(sdk=[SDK_LEVEL],qualifiers="w360dp-h800dp-xxhdpi")
+          @GraphicsMode(GraphicsMode.Mode.NATIVE)
+          class Readability {
+              @get:Rule val ui=createComposeRule()
+              private fun legible(label:String){
+                  val node=ui.onNodeWithText(label, useUnmergedTree=true)
+                  node.assertIsDisplayed()
+                  val results=mutableListOf<TextLayoutResult>()
+                  node.performSemanticsAction(SemanticsActions.GetTextLayoutResult){action->check(action(results))}
+                  val r=results.single()
+                  check(!r.hasVisualOverflow && r.lineCount>0 && r.getLineEnd(r.lineCount-1)==label.length)
+                  check(r.layoutInput.density.fontScale==2f)
+                  check(r.layoutInput.layoutDirection==if(locale==2)LayoutDirection.Rtl else LayoutDirection.Ltr)
+              }
+              var locale by mutableIntStateOf(0)
+              @Test fun warnings(){
+                  var surface by mutableIntStateOf(0)
+                  var current by mutableIntStateOf(0)
+                  val states=listOf(JSONObject(),JSONObject().put("allergens",JSONArray()),JSONObject().put("allergens","Lait"),JSONObject().put("allergens",JSONArray().put("Lait").put(JSONObject())),JSONObject().put("allergens",JSONArray().put("Lait").put(JSONObject().put("name","Sesame"))))
+                  ui.setContent {
+                      CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density,2f),LocalAccessArabic provides (locale==2),LocalLayoutDirection provides (if(locale==2)LayoutDirection.Rtl else LayoutDirection.Ltr)){
+                          MaterialTheme(colorScheme=if(current%2==1)darkColorScheme() else lightColorScheme()){
+                              Column(Modifier.width(288.dp)){
+                                  AllergenSample(states[current],surface,Words(locale==1,locale==2))
+                                  Text("2 × 500 FCFA")
+                              }
+                          }
+                      }
+                  }
+                  var seen=0
+                  for(lang in 0..2)for(s in 0..2)for(v in states.indices){
+                      ui.runOnIdle{locale=lang;surface=s;current=v}
+                      val hint=if(s==2)listOf("Vérifiez les allergènes auprès du personnel.","Check allergens with staff.","تأكد من مسببات الحساسية مع الموظفين.")[lang] else listOf("Allergènes à vérifier en cuisine","Check allergens with the kitchen","تحقق من مسببات الحساسية مع المطبخ")[lang]
+                      val title=listOf("Allergènes","Allergens","مسببات الحساسية")[lang]+" · Lait"
+                      val expected=when(v){0,1->hint;2->title;3->title+" · "+hint;else->title+(if(lang==2)"، " else ", ")+"Sesame"}
+                      legible(expected)
+                      legible("2 × 500 FCFA")
+                      seen++
+                  }
+                  println("ALLERGEN_TEXT_OK states="+seen)
+              }
+              @Test fun displayOnly(){
+                  var selected by mutableStateOf(setOf<String>())
+                  var target by mutableStateOf("")
+                  var clicks=0
+                  ui.setContent {
+                      val t=Words(locale==1,locale==2)
+                      CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density,2f),LocalLayoutDirection provides (if(locale==2)LayoutDirection.Rtl else LayoutDirection.Ltr)){
+                          MaterialTheme{
+                              Column(Modifier.width(288.dp)){
+                                  // Demonstration state only. No account or real navigation.
+                                  inboxDestination(target,selected)?.let{
+                                      OutlinedButton(onClick={clicks++}){Text(t("Ouvrir l’espace concerné","Open related workspace"))}
+                                  }
+                              }
+                          }
+                      }
+                  }
+                  for(lang in 0..2){
+                      val label=listOf("Ouvrir l’espace concerné","Open related workspace","فتح المساحة المعنية")[lang]
+                      ui.runOnIdle{locale=lang;target="";selected=setOf("tickets")}
+                      ui.onNodeWithText(label).assertDoesNotExist()
+                      ui.runOnIdle{target="unknown"}
+                      ui.onNodeWithText(label).assertDoesNotExist()
+                      ui.runOnIdle{target="tickets"}
+                      legible(label)
+                      ui.onNodeWithText(label).assertHasClickAction().performClick()
+                      ui.runOnIdle{check(clicks==lang+1);selected=emptySet()}
+                      ui.onNodeWithText(label).assertDoesNotExist()
+                  }
+                  println("SYNTHETIC_DESTINATIONS_OK states=12 clicks="+clicks)
+              }
+          }
           KT
-          sha256sum scene/src/main/java/Sample.kt
+          sha256sum scene/src/test/java/Readability.kt
+          sed -i "s/SDK_LEVEL/$API/" scene/src/test/java/Readability.kt
           cat >settings.gradle <<'GR'
           pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
           dependencyResolutionManagement { repositories { google(); mavenCentral() } }
@@ -248,6 +228,7 @@ jobs:
            namespace "lab.scene"
            compileSdk 35
            defaultConfig { applicationId "lab.scene"; minSdk 26; targetSdk 35; versionCode 1; versionName "lab" }
+           testOptions { unitTests.includeAndroidResources = true }
            buildFeatures { compose true }
            compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
            kotlinOptions { jvmTarget='17' }
@@ -256,39 +237,18 @@ jobs:
            implementation platform("androidx.compose:compose-bom:2025.02.00")
            implementation "androidx.activity:activity-compose:1.9.3"
            implementation "androidx.compose.ui:ui"
+           implementation "androidx.compose.material3:material3"
+           debugImplementation "androidx.compose.ui:ui-test-manifest"
+           testImplementation "androidx.compose.ui:ui-test-junit4"
+           testImplementation "org.robolectric:robolectric:4.14.1"
+           testImplementation "junit:junit:4.13.2"
           }
           GR
-          cat >scene/src/main/AndroidManifest.xml <<'XML'
-          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-           <application android:label="Sample" android:testOnly="true" android:allowBackup="false" android:theme="@android:style/Theme.Material.Light.NoActionBar">
-            <activity android:name=".Sample" android:exported="true"/>
-            <activity android:name=".Cover" android:exported="false"/>
-           </application>
-          </manifest>
-          XML
+          echo '<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application android:testOnly="true" android:allowBackup="false"/></manifest>' > scene/src/main/AndroidManifest.xml
           curl -fsSL --max-time 120 https://services.gradle.org/distributions/gradle-8.10.2-bin.zip -o gradle.zip
           curl -fsSL --max-time 30 https://services.gradle.org/distributions/gradle-8.10.2-bin.zip.sha256 -o gradle.sha
           echo "$(cat gradle.sha)  gradle.zip" | sha256sum -c -
           unzip -q gradle.zip
-          ./gradle-8.10.2/bin/gradle --no-daemon --max-workers=2 --console=plain assembleDebug > build.log 2>&1 || { grep -E '(^\* What went|^Execution failed|^> |error:|^e: |^Plugin )' build.log | head -10; exit 1; }
-          echo DEBUG_FIXTURES_READY
-          for i in $(seq 1 180); do
-            kill -0 "$avdpid" || { echo EMULATOR_EXITED;grep -E 'ERROR|FATAL' emulator.log | head -3;exit 1; }
-            if [[ "$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]];then break;fi
-            sleep 4
-          done
-          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
-          test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = "$API"
-          [[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" == 1 || "$(adb shell getprop ro.boot.qemu | tr -d '\r')" == 1 ]]
-          echo "AVD_READY $API"
-          adb install -t scene/build/outputs/apk/debug/scene-debug.apk
-          adb shell am start -W -n lab.scene/.Sample >/dev/null
-          for i in $(seq 1 90);do
-              data=$(adb logcat -d -v raw -s FrameUiLab:I '*:S')
-              if grep -Eq '^(PASS_|FAIL_)' <<<"$data"; then break; fi
-              sleep 2
-          done
-          grep -E '^(PASS_|FAIL_|PAUSED |RESUMED |STOPPED )' <<<"$data" || true
-          grep -q '^RESUMED 1 ' <<<"$data"
-          grep -q '^RESUMED 2 ' <<<"$data"
-          grep -q '^PASS_' <<<"$data"
+          ./gradle-8.10.2/bin/gradle --no-daemon --max-workers=2 --console=plain testDebugUnitTest > build.log 2>&1 || { grep -E '(^\* What went|^Execution failed|^> |error:|^e: |^Plugin |FAILED)' build.log | head -12; test ! -f scene/build/test-results/testDebugUnitTest/TEST-lab.scene.Readability.xml || grep -E '(<failure|\.kt:[0-9]+\)|_OK |Caused by:)' scene/build/test-results/testDebugUnitTest/TEST-lab.scene.Readability.xml | cut -c1-210 | head -20; exit 1; }
+          grep -E '(_OK |testsuite )' scene/build/test-results/testDebugUnitTest/TEST-lab.scene.Readability.xml
+          
