@@ -1,0 +1,17 @@
+name: WideMeet isolated timestamp and Opus checks
+on:
+  push:
+    branches: ['qa/widemeet-timing-20261231-ed4cd404']
+permissions:
+  contents: read
+jobs:
+  timing-decode:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test local synthetic fixture only
+        shell: bash
+        run: |
+          command -v ffmpeg
+          node qa/wm-timing/timing.test.mjs
