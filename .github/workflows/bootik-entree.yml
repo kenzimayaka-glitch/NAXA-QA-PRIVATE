@@ -1,0 +1,112 @@
+name: BootiK · Android UI public examples
+on:
+  push:
+    branches: ['qa/bootik-entree-2710b343']
+    paths: ['.github/workflows/bootik-entree.yml']
+permissions: {}
+concurrency:
+  group: bootik-entry-public-2710b343
+  cancel-in-progress: false
+jobs:
+  component:
+    if: github.repository == 'kenzimayaka-glitch/NAXA-QA-PRIVATE' && github.event.repository.private == false && github.actor == 'kenzimayaka-glitch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 42
+    env:
+      REV: '2710b343512a252cf3c44d20147e8ae099b56014'
+      ANDROID_SERIAL: emulator-5554
+    steps:
+      - name: Public Android sources at a fixed revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          git init -q
+          git remote add origin https://github.com/audreymendomo23-netizen/FAMILLE-NAXA.git
+          git -c protocol.version=2 fetch -q --no-tags --depth=1 --filter=blob:none origin "$REV"
+          test "$(git rev-parse FETCH_HEAD)" = "$REV"
+          git show FETCH_HEAD:docs/bootik-n0/refonte/atelier18/gestes-manifeste-4.json > /tmp/base.json
+          python3 - <<'PY'
+          import pathlib, hashlib, json, subprocess
+          spec=json.load(open('/tmp/base.json'))['objects']
+          spec.update({"apps/android/bootik/src/androidTest/java/cm/naxa/bootik/OverlayJourney18Test.kt":["458411d0fe6383994f928860cd076eff34f32071",45813],"apps/android/bootik/src/main/java/cm/naxa/bootik/BootikConnectedScreen.kt":["a0bc78572d4894f4274132b637b6a5e2717c4072",47809],"apps/android/bootik/src/main/java/cm/naxa/bootik/BootikMasterPanel.kt":["bb1de56ec4a05c057134e7d83f9e8cbff0b4fad5",28343],"apps/android/bootik/src/main/java/cm/naxa/bootik/LocalAccessPin.kt":["278b4ddd6bf18d1129dc0cf271fe8c1009733b7b",9817],"apps/android/bootik/src/main/res/values-ar/strings.xml":["e69f14bfb38eaff7b66c9dbfd29a0d8a25f06eab",5616],"apps/android/bootik/src/main/res/values-en/strings.xml":["830a8452a6a6cb9693aad918a069c58d997471ff",4166],"apps/android/bootik/src/main/res/values/strings.xml":["0e54f3e57836650ce4295f7d1fdce1204069503c",4461]})
+          assert len(spec)==155
+          assert all(f.startswith(('apps/android/bootik/','packages/core-android/','packages/contracts/bootik/')) and '..' not in f for f in spec)
+          subprocess.run(['git','checkout','-q','FETCH_HEAD','--',*spec],check=True)
+          for f,(obj,size) in spec.items():
+              data=pathlib.Path(f).read_bytes()
+              assert len(data)==size and hashlib.sha1(('blob %d\0'%size).encode()+data).hexdigest()==obj
+          print('Public inputs checked',len(spec))
+          PY
+      - name: Android SDK and Gradle
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          sdkmanager --install "platforms;android-36" "build-tools;35.0.0" "emulator" "system-images;android-26;google_apis;x86_64" "system-images;android-35;google_apis;x86_64" > /tmp/sdk.out 2>&1
+          dist=gradle-8.13-bin.zip
+          curl --retry 2 --fail --silent --show-error -L "https://services.gradle.org/distributions/$dist" -o /tmp/dist.zip
+          echo "$(curl --retry 2 -fsSL https://services.gradle.org/distributions/$dist.sha256)  /tmp/dist.zip" | sha256sum --check
+          unzip -q /tmp/dist.zip -d /tmp
+      - name: Build only the public instrumentation pair
+        shell: bash
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          if ! /tmp/gradle-8.13/bin/gradle -p apps/android/bootik/qualification --no-daemon --max-workers=2 -PbootikApiUrl=https://127.0.0.1 -PbootikB2bDocumentPreview=true :bootik:assembleDebug :bootik:assembleDebugAndroidTest > /tmp/compile.log 2>&1; then
+            grep -Eo '[A-Za-z]+[.](kt|java|kts):[0-9]+(:[0-9]+)?|Unresolved reference|Could not resolve|Compilation error|OutOfMemoryError|Plugin .* was not found|Could not download|Type mismatch|Syntax error|No space left on device' /tmp/compile.log | head -25 || true
+            exit 1
+          fi
+          cd apps/android/bootik/build/outputs/apk
+          cp debug/bootik-debug.apk /tmp/ui.apk
+          cp androidTest/debug/bootik-debug-androidTest.apk /tmp/spec.apk
+          sha256sum /tmp/ui.apk /tmp/spec.apk
+      - name: Selected examples only
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          umask 077
+          errors=0
+          for api in 26 35; do
+            echo no | avdmanager create avd -f -n "widget$api" -k "system-images;android-$api;google_apis;x86_64" --device pixel_2 > /tmp/avd.log 2>&1
+            cmd=("$ANDROID_HOME/emulator/emulator" -avd "widget$api" -port 5554 -memory 2048 -cores 2 -no-snapshot -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -camera-back none -camera-front none)
+            adb start-server
+            if test -w /dev/kvm; then
+              "${cmd[@]}" >/tmp/sim.log 2>&1 &
+            else
+              sudo -n -u "$(id -un)" -g kvm env HOME="$HOME" ANDROID_HOME="$ANDROID_HOME" "${cmd[@]}" >/tmp/sim.log 2>&1 &
+            fi
+            pid=$!
+            for count in {1..115}; do
+              if ! kill -0 "$pid" 2>/dev/null; then echo "Android $api emulator unavailable"; exit 1; fi
+              if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then break; fi
+              sleep 2
+            done
+            test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = "$api"
+            test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+            adb shell input keyevent 82
+            adb shell settings put system screen_off_timeout 1800000
+            adb shell settings put global window_animation_scale 0
+            adb shell settings put global transition_animation_scale 0
+            adb install -t /tmp/ui.apk >/tmp/install.out 2>&1
+            adb install -t /tmp/spec.apk >>/tmp/install.out 2>&1
+            cases=(installedName reduced discard receipt gas showcase partner contracts issue)
+            if [[ "$api" = 26 ]]; then cases+=(fleet loyalty); fi
+            for example in "${cases[@]}"; do
+              adb shell pm clear cm.naxa.bootik >/dev/null
+              scale=1
+              if [[ "$example" == reduced ]]; then scale=0; fi
+              adb shell settings put global animator_duration_scale "$scale"
+              if timeout 130s adb shell am instrument -w -e class "cm.naxa.bootik.OverlayJourney18Test#$example" cm.naxa.bootik.test/androidx.test.runner.AndroidJUnitRunner > /tmp/result 2>&1 && grep -q '^OK (1 test)' /tmp/result; then
+                echo "CHECK $api $example OK"
+              else
+                errors=$((errors+1))
+                echo "CHECK $api $example FAILED"
+                grep -Eo 'OverlayJourney18Test.kt:[0-9]+|ComposeTimeoutException|[A-Za-z]+Exception|AssertionError|Process crashed|INSTRUMENTATION_FAILED' /tmp/result | head -6 || true
+              fi
+            done
+            adb emu kill >/dev/null || true
+            wait "$pid" || true
+          done
+          test "$errors" = 0
