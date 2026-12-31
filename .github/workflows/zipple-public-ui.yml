@@ -1,0 +1,161 @@
+name: ZippLe public UI diagnostics
+on:
+  push:
+    branches: ['qa/zipple-ui-public-4ddc25c2']
+    paths: ['.github/workflows/zipple-public-ui.yml']
+permissions: {}
+jobs:
+  public-ui:
+    if: github.repository == 'kenzimayaka-glitch/NAXA-QA-PRIVATE' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - name: Verify public blobs and exercise Kotlin UI functions
+        shell: bash
+        run: |
+          set -eu
+          set -o pipefail
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          cd "$work"
+          python3 - <<'PY'
+          import hashlib,urllib.request,urllib.error,sys,pathlib,xml.etree.ElementTree as ET
+          ref="4ddc25c24bf1d1bc938e16876ecd06be8580f2c9"
+          pins={"ZippleNavigationPolicy":"a57d6116534110e41ac9b24bb9ca234faf0c264b","ZippleDiningStudio":"935380d5c2bd7fdc76d6ddacf0fad8dda590cf10","ZipplePortalWorkspace":"365141285d0b0a9b6ed169fd121642159f57a94d","ZippleBusinessWorkspace":"b999dd2c77ab04a1f9cb664338a2089e6ab1a664","ZippleCommerceWorkspace":"079f8d57589519750ca9181c6b3440341d2837f9","ZippleComposition":"018d5d9971e7e6c1423feb66bc10f1db72f18559","ZippleGuestWorkspace":"cb2118222ed0337323a5405fad5b00a43595ef89","ZippleDiningScene":"acd40be8758e0c6336717a80662d2a8e7213c03e","MainActivity":"616783fc6ff6a223760a847491642dc20ce5fc88","manifest":"b59c38fcdbcbd1beebf670b20c4e5bfe9d8dd057"}
+          sources={}
+          for name,blob in pins.items():
+              path="apps/android/zipple/src/main/"+("AndroidManifest.xml" if name=="manifest" else "java/cm/naxa/zipple/"+name+".kt")
+              url="https://raw.githubusercontent.com/audreymendomo23-netizen/FAMILLE-NAXA/"+ref+"/"+path
+              try:
+                  with urllib.request.urlopen(url,timeout=30) as reply:
+                      assert reply.geturl()==url
+                      raw=reply.read(250000)
+              except urllib.error.HTTPError as err:
+                  sys.exit("PUBLIC_SOURCE_UNAVAILABLE "+name+" HTTP "+str(err.code))
+              assert hashlib.sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==blob
+              sources[name]=raw.decode()
+          print("SOURCE_OK",ref,len(sources))
+          def ls(k): return sources[k].splitlines()
+          portal=ls("ZipplePortalWorkspace")
+          business=ls("ZippleBusinessWorkspace")
+          activity=ls("MainActivity")
+          meta=ET.fromstring(sources["manifest"]).find("application")
+          ns="{http://schemas.android.com/apk/res/android}"
+          launch=[a for a in meta if a.tag in ["activity","activity-alias"] and any(n.get(ns+"name")=="android.intent.category.LAUNCHER" for n in a.iter("category"))]
+          assert len(launch)==1 and meta.get(ns+"label")==launch[0].get(ns+"label",meta.get(ns+"label"))=="ZippLe"
+          print("SOURCE_ONLY launcher label matches")
+          assert all("unlocked=false" in activity[n-1] for n in (137,384,398))
+          assert "lock.enroll(" in activity[427] and "checkExpiry()" in activity[174]
+          print("SOURCE_ONLY local PIN after sign-in and cold refresh: OPEN")
+          assert 'if(x.optString("target").isNotBlank())OutlinedButton' in portal[76]
+          assert 'if(!item.isNull("allergens")&&item.optString("allergens").isNotBlank())' in ls("ZippleComposition")[233]
+          assert 'it=="[]"' in ls("ZippleGuestWorkspace")[596]
+          assert 'LaunchedEffect(Unit)' in ls("ZippleDiningScene")[431]
+          print("SOURCE_ONLY empty-list display divergence and unconditional first-frame timer: OPEN")
+          pathlib.Path("Policy.kt").write_text(sources["ZippleNavigationPolicy"])
+          layout=sources["ZippleDiningStudio"]
+          layout=layout[layout.index("internal data class ServingPose"):]
+          callback=business[420].split("next->")[1][:-3]
+          assert callback.startswith("when(next)") and callback.count("{")==callback.count("}")
+          parts=['package cm.naxa.zipple','import kotlin.math.*',layout,*portal[16:18],
+                 next(x for x in ls("ZippleCommerceWorkspace") if x.startswith("internal val commercePages="))]
+          parts.append("""
+          private data class Actor(val role:String)
+          private fun projection(role:String,mask:Int,isSnack:Boolean,activeFocus:String):Pair<ZippleNavigationProjection,(String)->String?>{
+              val session=Actor(role)
+              val canManage=role=="manager"||role=="promoteur"
+              val canCash=canManage||mask and 1!=0
+              val assignedStation=mask and 2!=0
+              val canServe=canManage||mask and 4!=0
+              val assignedCourier=!isSnack&&mask and 8!=0
+              val canFloor=canManage
+              val canTable=canServe
+              val knownMode=true
+              fun tr(a:String,b:String)=a
+              var nav:String?=null
+              fun navigate(id:String){nav=id}
+              fun loadErp()=Unit
+              fun load()=Unit
+          """)
+          parts.extend(business[199:238])
+          parts.append("""
+              fun route(next:String):String?{
+                  nav=null
+                  """+callback+"""
+                  return nav
+              }
+              return Pair(projection,::route)
+          }
+          fun main(){
+              var profiles=0
+              var valid=0
+              var denied=0
+              var noTarget=0
+              var guarded=0
+              val keys=mapOf("cash" to "cash","station" to "stations","erp" to "bulk3","team" to "team","billing" to "billing","crm" to "crm","tickets" to "tickets","unlisted" to null)
+              for(snack in listOf(false,true))for(role in listOf("promoteur","manager","staff")){
+                  for(mask in (if(role=="staff")0..(if(snack)7 else 15) else 0..0)){
+                      val (base,dispatch)=projection(role,mask,snack,"")
+                      val manage=role!="staff"
+                      profiles++
+                      for(focus in listOf("cash","stations","missions","service")){
+                          val focused=projection(role,mask,snack,focus).first
+                          check(focused.allowed==base.allowed)
+                          check(focused.primary.size==4&&focused.primary.all{it in base.allowed})
+                      }
+                      for((input,target) in keys){
+                          val expected=when(input){
+                              "cash"->manage||mask and 1!=0
+                              "station"->manage||mask and 2!=0
+                              "tickets"->true
+                              "unlisted"->false
+                              else->manage
+                          }
+                          val request=dispatch(input)?.let{ZippleRoute.parse(it)}
+                          if(expected){
+                              check(request!=null&&request.id==target&&request in base.allowed)
+                              valid++
+                          }else{
+                              denied++
+                              if(request==null)noTarget++ else {
+                                  check(request !in base.allowed && zippleSafeRoute(request,base.allowed)==ZippleRoute.HOME)
+                                  guarded++
+                              }
+                          }
+                      }
+                  }
+              }
+              check(valid+denied==profiles*keys.size && denied==noTarget+guarded)
+              println("PUBLIC_SELECTOR profiles="+profiles+" targets="+(valid+denied)+" valid="+valid+" denied="+denied+" noop="+noTarget+" final_guard="+guarded)
+              var checks=0
+              for(key in listOf("bun","bowl","water","fish","juice","rice","tray")){
+                  val tray=key=="tray"
+                  for(n in (if(tray)1..6 else if(key=="bun")2..12 else 1..11)){
+                      val a=servingLayout(key,n,tray,0f)
+                      val b=servingLayout(key,n,tray,1f)
+                      check(a.size==n&&b.size==n)
+                      for(i in a.indices)for(t in listOf(.0f,.17f,.45f,.81f,1f)){
+                          val p=a[i].mix(b[i],t)
+                          val back=p.mix(a[i],1f)
+                          check(listOf(p.x,p.y,p.z,p.size,p.height).all{it.isFinite()})
+                          check(p.size>0f&&p.height>0f)
+                          check(abs(back.x-a[i].x)<.00001f&&abs(back.y-a[i].y)<.00001f&&abs(back.z-a[i].z)<.00001f)
+                          checks++
+                      }
+                  }
+              }
+              println("PUBLIC_LAYOUT interrupted interpolation checks="+checks+" (JVM only, no EGL)")
+          }
+          """)
+          pathlib.Path("Cases.kt").write_text("\n".join(parts))
+          PY
+          if command -v kotlinc >/dev/null && kotlinc -version 2>&1 | grep -Eq 'jvm (1\.9|[2-9]\.)'; then
+            kotlinc Policy.kt Cases.kt -include-runtime -d checks.jar >compiler.txt 2>&1 || { echo COMPILE_FAILURE; grep -Eo '([[:alnum:]]+\.kt:[0-9]+:[0-9]+)' compiler.txt | head; exit 1; }
+            java -jar checks.jar
+          else
+            lib="$(dirname "$(dirname "$(readlink -f "$(command -v gradle)")")")/lib"
+            std=$(find "$lib" -name 'kotlin-stdlib-[0-9]*.jar' | head -1)
+            test -f "$std" || { echo NO_KOTLIN; exit 1; }
+            java -cp "$lib/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -cp "$std" -d checks.jar Policy.kt Cases.kt >compiler.txt 2>&1 || { echo COMPILE_FAILURE; grep -Eo '([[:alnum:]]+\.kt:[0-9]+:[0-9]+)' compiler.txt | head; exit 1; }
+            java -cp "checks.jar:$std" cm.naxa.zipple.CasesKt
+          fi
