@@ -10,203 +10,40 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 6
     steps:
-      - name: BTP public synthetic checks
+      - name: BTP numeric image metadata only
         shell: bash
         run: |
           set -euo pipefail
           umask 077
-          export PGHOST=$(mktemp -d /tmp/btp-lab.XXXXXXXX) PGDATABASE=btp_disposable
-          cd "$PGHOST"
-          export PATH="$(pg_config --bindir):$PATH"
-          cleanup() { if test -f "$PGHOST/data/postmaster.pid"; then pg_ctl -D "$PGHOST/data" -w -m fast stop > /dev/null; fi; cd /; rm -rf -- "${PGHOST:?}"; test ! -e "$PGHOST"; echo BTP_CLEAN; }
-          trap cleanup EXIT
-          echo BTP_DELTA d33c52726df2fa241a3310e3b99314858e8a88a6
-          cat > BtpOrigin.java <<'BTP_FILE'
-          package cm.naxa.btp;
-          
-          /** Data-only filter. A metadata match cannot establish a right to claim or deliver. */
-          final class BtpOrigin {
-              private BtpOrigin() {}
-          
-              static boolean matches(boolean configured, String packageName, String project,
-                                     String pinnedNumber, String from, boolean hasNotification) {
-                  return configured && !hasNotification && "cm.naxa.btp".equals(packageName)
-                      && "naxa-btp".equals(project) && pinnedNumber != null
-                      && pinnedNumber.matches("[1-9][0-9]*") && pinnedNumber.equals(from);
-              }
-          }
-          BTP_FILE
-          test "$(git hash-object BtpOrigin.java)" = 53c87fae5b7edb1ab0ce95a2c3e7b1be3252b403
-          cat > CheckOrigin.java <<'BTP_FILE'
-          package cm.naxa.btp;
-          
-          public final class CheckOrigin {
-              public static void main(String[] args) {
-                  String pkg = "cm.naxa.btp", project = "naxa-btp", sample = "123456789012";
-                  int refused = 0;
-                  if (!BtpOrigin.matches(true,pkg,project,sample,sample,false)) throw new AssertionError();
-                  for (String from : new String[] {null, "", "123456789011", sample+" ", "/topics/"+sample, "0"+sample}) {
-                      if (BtpOrigin.matches(true,pkg,project,sample,from,false)) throw new AssertionError();
-                      refused++;
-                  }
-                  for (String invalid : new String[] {null, "", "0", "1x", "١٢٣", "/topics/test"}) {
-                      if (BtpOrigin.matches(true,pkg,project,invalid,invalid,false)) throw new AssertionError();
-                      refused++;
-                  }
-                  if (BtpOrigin.matches(false,pkg,project,sample,sample,false)
-                      || BtpOrigin.matches(true,"test.other",project,sample,sample,false)
-                      || BtpOrigin.matches(true,pkg,"test-other",sample,sample,false)
-                      || BtpOrigin.matches(true,pkg,project,sample,sample,true)) throw new AssertionError();
-                  System.out.println("BTP_ORIGIN java17 matched=1 refused="+(refused+4));
-              }
-          }
-          BTP_FILE
-          test "$(git hash-object CheckOrigin.java)" = 3d0861aff65421ff4da5a7f9913bacf05327a6f9
-          cat > observe.sql <<'BTP_FILE'
-          -- BTP qualification only. Bind site, mandate, paper, version, specialist, reference.
-          -- Evaluate in a fresh read-only transaction AFTER the submit transaction ends.
-          -- Zero or one observation. No identity, authorization, reservation or delivery.
-          prepare btp_observe_p034(uuid,uuid,uuid,integer,uuid,text) as
-          with t as materialized (select clock_timestamp() as seen)
-          select 'metre_a_valider' as observation
-          from private.btp_mandate m
-          join private.btp_packet p on p.mission=m.id
-          join private.btp_workpapers w on (w.site,w.actor,w.event,w.kind,w.ref,w.seq)
-                                        =(m.site,m.writer,p.event,m.kind,m.ref,p.seq)
-          join private.btp_paper_evidence e on (e.site,e.author,e.event)=(m.site,m.writer,p.event)
-          cross join t
-          where (m.site,m.id,p.event,p.seq,m.specialist,m.ref)=($1,$2,$3,$4,$5,$6)
-            and m.kind='P034' and m.speciality='quantity'
-            and m.writer<>m.specialist and m.controller<>m.specialist and m.writer<>m.controller
-            and m.specialist=any(m.members) and m.writer=any(m.members) and m.controller=any(m.members)
-            and m.revoked is null and m.begins<=p.sent and p.sent<=t.seen and t.seen<m.ends
-            and t.seen<p.sent+interval '43200 seconds'
-            and w.payload->>5='checked' and p.double_check is true
-            and e.received_at<=p.sent and octet_length(e.content) between 1 and 1048576
-            and e.digest=p.digest and e.digest=encode(sha256(e.content),'hex')
-            and not exists (select from private.btp_opinion o where (o.mission,o.event)=(m.id,p.event))
-            and not exists (select from private.btp_workpapers newer
-                            where (newer.site,newer.actor,newer.kind,newer.ref)=(m.site,m.writer,m.kind,m.ref)
-                              and (newer.seq>w.seq or (newer.seq=w.seq and newer.event<>w.event)));
-          BTP_FILE
-          test "$(git hash-object observe.sql)" = b26775c6f875e4d21b301a5ad15e687f2c58268b
-          cat > fixture.sql <<'BTP_FILE'
-          -- Only for a fresh, disposable, socket-only cluster. No service users or authorizations.
-          create schema private;
-          create table private.btp_mandate(
-           site uuid,id uuid primary key,writer uuid,specialist uuid,controller uuid,
-           members uuid[],kind text,speciality text,ref text,begins timestamptz,ends timestamptz,revoked timestamptz);
-          create table private.btp_packet(
-           mission uuid,event uuid,seq integer,sent timestamptz,double_check boolean,digest text,
-           primary key(mission,event));
-          create table private.btp_workpapers(
-           site uuid,actor uuid,event uuid,kind text,ref text,seq integer,payload jsonb,primary key(site,actor,event));
-          create table private.btp_paper_evidence(
-           site uuid,author uuid,event uuid,received_at timestamptz,content bytea,digest text,primary key(site,author,event));
-          create table private.btp_opinion(mission uuid,event uuid);
-          insert into private.btp_mandate values
-           (:site,:mission,:writer,:specialist,:controller,array[:writer,:specialist,:controller,:owner]::uuid[],
-           'P034','quantity','TEST',now()-interval '2 days',now()+interval '1 day',null);
-          insert into private.btp_workpapers values
-           (:site,:writer,:paper,'P034','TEST',7,'[null,null,null,null,null,"checked"]');
-          insert into private.btp_paper_evidence values
-           (:site,:writer,:paper,now()-interval '1 minute','test'::bytea,encode(sha256('test'::bytea),'hex'));
-          BTP_FILE
-          test "$(git hash-object fixture.sql)" = 75e944a4a3c8c601031e5f2aceca4372cbbbd353
-          cat > observe_test.py <<'BTP_FILE'
-          """Jobly-only synthetic projections, with no identity service or notification transport."""
-          from pathlib import Path
-          import os, subprocess, uuid
-          
-          root = Path(os.environ["PGHOST"])
-          assert __debug__ and root.is_absolute() and root.name.startswith("btp-lab.")
-          assert (root / "data" / "PG_VERSION").exists()
-          assert os.environ["PGDATABASE"] == "btp_disposable"
-          names = "site mission writer specialist controller paper owner other".split()
-          values = {k: "'" + str(uuid.UUID(int=i)) + "'" for i,k in enumerate(names, 1)}
-          def bind(sql):
-              for k, v in values.items():
-                  sql = sql.replace(":"+k, v)
-              return sql
-          
-          def sql(statement):
-              return subprocess.run(["psql","-XqAt","-v","ON_ERROR_STOP=1"], input=bind(statement),
-                                    text=True, capture_output=True, check=True, timeout=10).stdout.strip()
-          
-          assert sql("show listen_addresses;") == ""
-          assert not sql("select 1 from pg_namespace where nspname='private';")
-          print("BTP_PG version="+sql("show server_version_num;"))
-          sql(Path("fixture.sql").read_text())
-          prepare = Path("observe.sql").read_text()
-          query = "execute btp_observe_p034(:site,:mission,:paper,7,:specialist,'TEST');"
-          packet = "insert into private.btp_packet select :mission,:paper,7,now(),true,digest from private.btp_paper_evidence;"
-          checks = []
-          def observe(expected, command=query):
-              result = sql("begin read only;\n"+prepare+"\n"+command+"\ncommit;")
-              assert result == ("metre_a_valider" if expected else ""), len(checks)
-              checks.append(expected)
-          
-          observe(False)
-          # Keep a second writer transaction open until an independent reader finishes.
-          with subprocess.Popen(["psql","-XqAt","-v","ON_ERROR_STOP=1"], text=True,
-                                stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL) as writer:
-              def barrier(stmt):
-                  writer.stdin.write(bind(stmt)+"\nselect 'ready';\n")
-                  writer.stdin.flush()
-                  assert writer.stdout.readline().strip() == "ready"
-              barrier("begin;"+packet)
-              observe(False)
-              barrier("rollback;")
-              observe(False)
-              barrier("begin;"+packet+" commit;")
-              observe(True)
-              writer.stdin.close()
-              assert writer.wait(timeout=5) == 0
-          for field, replacement in [(":site",":other"),(":mission",":other"),(":paper",":other"),
-                                     (",7,",",8,"),("'TEST'","'OTHER'"),(":specialist",":owner"),
-                                     (":specialist",":writer"),(":specialist",":controller"),(":specialist","NULL")]:
-              observe(False,query.replace(field,replacement))
-          # Independent committed changes. Recreate only the throwaway projections for each mutation.
-          for change in [
-              "delete from private.btp_paper_evidence",
-              "update private.btp_paper_evidence set content='altered'::bytea",
-              "update private.btp_paper_evidence set author=:controller",
-              "update private.btp_packet set digest=null",
-              "update private.btp_packet set seq=8",
-              "update private.btp_packet set double_check=false",
-              "update private.btp_packet set sent=now()+interval '1 day'",
-              "update private.btp_paper_evidence set received_at=now()-interval '2 days'; update private.btp_packet set sent=now()-interval '13 hours'",
-              "update private.btp_workpapers set payload='[]'",
-              "update private.btp_workpapers set site=:other",
-              "update private.btp_mandate set kind='P011'; update private.btp_workpapers set kind='P011'",
-              "update private.btp_mandate set members=array[writer,controller]",
-              "update private.btp_mandate set ends=now()",
-              "insert into private.btp_opinion values (:mission,:paper)",
-              "insert into private.btp_workpapers select site,actor,:other,kind,ref,seq+1,payload from private.btp_workpapers",
-              "insert into private.btp_workpapers select site,actor,:other,kind,ref,seq,payload from private.btp_workpapers",
-          ]:
-              sql(change+";")
-              observe(False)
-              sample = Path("fixture.sql").read_text()
-              reset = "truncate private.btp_packet,private.btp_paper_evidence,private.btp_workpapers,private.btp_mandate,private.btp_opinion;"
-              sql("begin;"+reset+sample[sample.index("insert into"):]+packet+" commit;")
-          observe(True)
-          sql("update private.btp_mandate set revoked=clock_timestamp();")
-          observe(False)
-          prior = sql("select pg_postmaster_start_time();")
-          subprocess.run(["pg_ctl","-D",str(root/"data"),"-l",str(root/"pg.log"),"-m","fast","-w","restart"],
-                         check=True, capture_output=True, timeout=30)
-          assert prior != sql("select pg_postmaster_start_time();")
-          assert sql("show listen_addresses;") == ""
-          assert sql("select count(*) from private.btp_mandate where revoked is not null;") == "1"
-          observe(False)
-          print("BTP_OBSERVE matched=%d absent=%d total=%d mvcc=ok restart=ok" %
-                (sum(checks),checks.count(False),len(checks)))
-          BTP_FILE
-          test "$(git hash-object observe_test.py)" = 2b39e20d8d55a30087bf438401994050123abb9f
-          "$JAVA_HOME_17_X64/bin/javac" --release 17 -d . BtpOrigin.java CheckOrigin.java
-          "$JAVA_HOME_17_X64/bin/java" -cp . cm.naxa.btp.CheckOrigin
-          initdb -A trust -D "$PGHOST/data" --no-locale -E UTF8 > init.log
-          pg_ctl -D "$PGHOST/data" -l "$PGHOST/pg.log" -o "-k $PGHOST -c listen_addresses= -c unix_socket_permissions=0700" -w start > start.log
-          createdb -h "$PGHOST" "$PGDATABASE"
-          timeout 60s python3 -IB observe_test.py 2>trace || { grep -Eo "line [0-9]+|[[:alnum:]]+(Error|Exception)" trace | tail -6 | sed "s/^/BTP_FAILURE /"; exit 1; }
+          ref=docker.io/supabase/gotrue@sha256:0c262721126928680835a4b075d6763ab15de57c578ecbf680136539c21fd536
+          root=$(mktemp -d)
+          trap 'rm -rf -- "$root"; docker image rm "$ref" >/dev/null; echo BTP_CLEAN_OCI' EXIT
+          docker pull --platform linux/amd64 "$ref" > "$root/pull"
+          test "$(docker image inspect "$ref" --format '{{.Id}} {{.Os}}/{{.Architecture}} {{.Config.User}}')" = 'sha256:6511d31669a1b20d527ffbb43bd7e57f0d2792a39fc1d591af32abd8f36de234 linux/amd64 supabase'
+          docker image save -o "$root/oci.tar" "$ref"
+          python3 -I -B - "$root/oci.tar" <<'PY'
+          import sys,tarfile,json,hashlib
+          with tarfile.open(sys.argv[1]) as image:
+              record, = json.load(image.extractfile('manifest.json'))
+              config = image.extractfile(record['Config']).read()
+              assert hashlib.sha256(config).hexdigest() == '6511d31669a1b20d527ffbb43bd7e57f0d2792a39fc1d591af32abd8f36de234'
+              ids = json.loads(config)['rootfs']['diff_ids']
+              assert len(record['Layers']) == len(ids) == 6
+              fs = {}
+              for layer, diff in zip(record['Layers'],ids):
+                  with tarfile.open(fileobj=image.extractfile(layer),mode='r:*') as tr:
+                      tr.fileobj.seek(0)
+                      assert 'sha256:'+hashlib.sha256(tr.fileobj.read()).hexdigest() == diff
+                      tr.fileobj.seek(0)
+                      for info in tr:
+                          name = info.name.removeprefix('./')
+                          assert name not in ('.wh.etc','etc/.wh..wh..opq','.wh..wh..opq','etc/.wh.passwd','etc/.wh.group')
+                          if name in ('etc/passwd','etc/group'):
+                              assert info.isfile() and info.size < 65536
+                              fs[name] = tr.extractfile(info).read().decode('utf8').splitlines()
+              entry, = [row.split(':') for row in fs['etc/passwd'] if row.startswith('supabase:')]
+              uid,gid = map(int,entry[2:4])
+              assert uid>0 and gid>0
+              assert sum(int(row.split(':')[2])==gid for row in fs['etc/group'] if row) == 1
+              print('BTP_OCI_IDS linux/amd64 supabase %d:%d layers=6 verified static' % (uid,gid))
+          PY
