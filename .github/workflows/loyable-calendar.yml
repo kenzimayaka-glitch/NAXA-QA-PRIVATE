@@ -1,0 +1,86 @@
+name: Loyable L calendar only
+on: workflow_dispatch
+permissions: {}
+jobs:
+  calendar:
+    if: github.repository == 'kenzimayaka-glitch/NAXA-QA-PRIVATE' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - name: Public pinned calendar fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          src=$(mktemp -d)
+          trap 'rm -rf -- "$src"' EXIT
+          chmod 755 "$src"
+          image=docker.io/library/postgres@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57
+          docker pull --platform linux/amd64 "$image" >/dev/null
+          fetch() {
+            curl --proto '=https' -fsS --max-time 20 "https://raw.githubusercontent.com/audreymendomo23-netizen/FAMILLE-NAXA/$2/$3" -o "$src/$1.sql"
+            test "$(wc -c < "$src/$1.sql")" = "$4"
+            test "$(git hash-object "$src/$1.sql")" = "$5"
+            chmod 444 "$src/$1.sql"
+          }
+          fetch 0 becaad72e31f92aec3ef36162a8e5437654f0991 docs/loyable/qualification/portefeuille20/bootstrap.sql 565 e6841dccbdefc1a3a90637a9780bac907b23074f
+          fetch 1 a704b412eef28806f6c232108126aedabaa0d70e docs/loyable/qualification/n1-auth/schema.sql 21257 eb8500b5d8ad82151dd8a737bcc94d5c176355f0
+          fetch 2 a704b412eef28806f6c232108126aedabaa0d70e docs/loyable/qualification/n2/schema.sql 47386 a867834723b55a93d13e967b6506e1008d05e40d
+          fetch 3 a704b412eef28806f6c232108126aedabaa0d70e docs/loyable/qualification/n3/schema.sql 2144 7f98baea3d7a5eee4ef16851e2da2649c6ead6f6
+          fetch 4 a704b412eef28806f6c232108126aedabaa0d70e docs/loyable/qualification/n4/schema.sql 200766 aa185ed5d545e62c728a10ad3d035355bcd08f9f
+          fetch 5 a704b412eef28806f6c232108126aedabaa0d70e docs/loyable/qualification/n5/schema.sql 59609 84e5213c8afac0cdc7298054afee15092191419d
+          fetch 6 a704b412eef28806f6c232108126aedabaa0d70e docs/loyable/qualification/n6/schema.sql 166209 1f240c4198f4c267f24c830ff306f6d52c1868af
+          fetch 7 becaad72e31f92aec3ef36162a8e5437654f0991 docs/loyable/qualification/services24/seed.sql 3249 f5f546d61da0d3ecab22106ed61b6f30091317f5
+          fetch 8 67141317ad468975a794353b1095f5ef67984d43 docs/loyable/qualification/wave3-compat/accounting-workspace-v26-fixture.sql 40619 34ac848d8f0d2a36b7a5bed81ccdba092c2c1d23
+          cat > "$src/calendar.sql" <<'SQL'
+          BEGIN;
+          SET LOCAL plpgsql.check_asserts=on;
+          DO $test$
+          DECLARE
+            org1 uuid; owner1 uuid; dev1 uuid;
+            lease1 public.ly_property_lease%ROWTYPE;
+            x date; y date; z date; result jsonb;
+          BEGIN
+            ASSERT inet_server_addr() IS NULL AND current_database()='ly_w3_accounting_fixture_10001';
+            SELECT * INTO STRICT lease1 FROM public.ly_property_lease WHERE monthly_rent=10000;
+            org1:=lease1.org_id;
+            SELECT a.id,d.id INTO STRICT owner1,dev1 FROM public.ly_auth_accounts a JOIN public.ly_auth_devices d ON d.account_id=a.id WHERE a.org_id=org1 AND a.role_code='owner' AND NOT d.revoked;
+            x:=lease1.starts_on;
+            y:=(date_trunc('month',x::timestamp)+interval '1 month')::date;
+            z:=CASE WHEN x+1<y THEN x+1 ELSE y+1 END;
+            ASSERT y<=lease1.ends_on AND z<=lease1.ends_on AND lease1.monthly_rent=10000;
+            ASSERT NOT EXISTS(SELECT FROM public.ly_property_due WHERE lease_id=lease1.id);
+            FOR result IN SELECT jsonb_build_object('event_id',gen_random_uuid(),'lease_id',lease1.id,'due_on',dd)
+              FROM unnest(array[x,y]) AS t(dd) LOOP
+              ASSERT public.ly_property_workspace(owner1,org1,dev1,'create_due',result)->>'ok'='true';
+            END LOOP;
+            result:=public.ly_property_workspace(owner1,org1,dev1,'create_due',
+              jsonb_build_object('event_id',gen_random_uuid(),'lease_id',lease1.id,'due_on',z));
+            ASSERT result->>'error'='monthly_due_exists';
+            ASSERT (SELECT count(*)=2 AND sum(amount)=20000 AND count(DISTINCT date_trunc('month',due_on::timestamp))=2
+              FROM public.ly_property_due WHERE lease_id=lease1.id AND org_id=org1);
+            ASSERT NOT EXISTS(SELECT FROM public.ly_property_payment WHERE org_id=org1);
+            ASSERT NOT EXISTS(SELECT FROM public.ly_property_receipt WHERE org_id=org1);
+            ASSERT NOT EXISTS(SELECT FROM public.ly_property_quittance WHERE org_id=org1);
+          END $test$;
+          ROLLBACK;
+          SQL
+          chmod 444 "$src/calendar.sql"
+          docker run --rm --network none --user postgres --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --tmpfs /tmp:rw,noexec,nosuid,nodev,mode=1777 --mount "type=bind,source=$src,target=/inputs,readonly" \
+            --entrypoint /bin/sh "$image" -ec '
+              d=$(mktemp -d)
+              initdb -A trust -D "$d/db" --no-locale -E UTF8 >/dev/null
+              pg_ctl -D "$d/db" -l "$d/log" -o "-c listen_addresses= -c unix_socket_permissions=0700 -k $d" -w start >/dev/null
+              export PGHOST="$d" PGUSER=postgres PGDATABASE=ly_w3_accounting_fixture_10001
+              export PGOPTIONS="-c loyable.w3_fixture=disposable"
+              createdb "$PGDATABASE"
+              test "$(psql -XAtqc "show server_version_num")" = 170012
+              listen=$(psql -XAtqc "show listen_addresses")
+              test -z "$listen"
+              for n in 0 1 2 3 4 5 6 7 8 calendar; do
+                psql -Xq -v ON_ERROR_STOP=1 -f "/inputs/$n.sql" >"$d/out" 2>"$d/err" || { echo "stage $n failed"; exit 1; }
+              done
+              test "$(psql -XAtqc "select count(*) from public.ly_property_due")" = 0
+              pg_ctl -D "$d/db" -m immediate -w stop >/dev/null
+              echo CALENDAR_ONLY_ROLLBACK_OK
+            '
