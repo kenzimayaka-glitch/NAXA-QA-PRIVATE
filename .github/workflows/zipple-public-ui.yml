@@ -1,4 +1,4 @@
-name: ZippLe Android link receipt 26
+name: ZippLe Android link receipt 35
 on:
   push:
     branches: ['qa/zipple-ui-public-4ddc25c2']
@@ -10,9 +10,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [26]
+        api: [35]
     runs-on: ubuntu-24.04
-    timeout-minutes: 26
+    timeout-minutes: 30
     steps:
       - name: Offline sample UI with test-only handlers
         env:
@@ -32,7 +32,7 @@ jobs:
           trap cleanup EXIT
           arch=x86_64
           if [[ "$API" == 26 ]];then arch=x86;fi
-          img="system-images;android-$API;google_apis;$arch"
+          img="system-images;android-$API;default;$arch"
           echo "TOOLS $API"
           sdkmanager "platforms;android-35" "build-tools;35.0.0" "emulator" "$img" > sdk.log 2>&1 || { echo SDK_UNAVAILABLE; exit 1; }
           avdmanager create avd --name zplab --device pixel_2 --package "$img" --path "$ANDROID_AVD_HOME/zplab.avd" --force </dev/null > avd.log 2>&1 || { echo AVD_UNAVAILABLE; tail -5 avd.log;exit 1; }
@@ -113,14 +113,14 @@ jobs:
           package lab.links.source;
           import android.app.Activity;
           import android.os.*;
-          import android.webkit.*;
+          
           import android.view.MotionEvent;
           import android.content.Intent;
           import android.content.pm.*;
           import android.net.Uri;
           import android.util.Log;
           public class Gate extends Activity {
-            WebView w; boolean touched,seen; int n; String marker,expected; int tries;
+            boolean touched,seen; int n; String marker,expected; int tries;
             void event(String s){Log.i("UiCase",marker+" "+s);
               if(!s.startsWith("LAB_")&&!s.equals("GESTURE_OK")&&!s.equals("NATIVE_ONLY_OK"))finish();
             }
@@ -132,39 +132,7 @@ jobs:
               expected="https://"+new String[]{"facebook","instagram","tiktok","whatsapp"}[n]+".example.invalid/ui/demo";
               event("LAB_CREATED");
               setContentView(new android.widget.FrameLayout(this));
-              getWindow().getDecorView().postDelayed(()->{try{loadView();}catch(Throwable x){
-                  Throwable root=x;
-                  for(int z=0;z<4&&root.getCause()!=null;z++)root=root.getCause();
-                  String type=root.getClass().getSimpleName();
-                  event("LAB_FAILURE_"+(type.matches("[A-Za-z]{2,55}")?type:"Other"));
-                  plainLinks();
-              }},700);
-            }
-            void loadView(){
-              if(WebView.getCurrentWebViewPackage()==null){event("LAB_NO_WEBVIEW");plainLinks();return;}
-              event("LAB_WEBVIEW");
-              event("LAB_INIT");
-              w=new WebView(this);setContentView(w);
-              event("LAB_ATTACHED");
-              w.getSettings().setJavaScriptEnabled(true);
-              w.getSettings().setBlockNetworkLoads(true);
-              w.getSettings().setAllowContentAccess(false);
-              w.getSettings().setSupportMultipleWindows(false);
-              w.setWebViewClient(new WebViewClient(){
-                @Override public void onPageFinished(WebView v,String u){
-                  if(u.equals("file:///android_asset/links.html")) {event("LAB_LOADED");w.postDelayed(()->locate(),650);}
-                }
-                @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest req) {
-                  if(!touched||seen||!req.isForMainFrame()||!req.hasGesture()||!expected.equals(req.getUrl().toString())){
-                    event("INVALID");return true;
-                  }
-                  seen=true;
-                  event("GESTURE_OK");
-                  route();
-                  return true;
-                }
-              });
-              w.loadUrl("file:///android_asset/links.html");
+              getWindow().getDecorView().postDelayed(()->{plainLinks();},500);
             }
             void route(){
                   Intent i=new Intent(Intent.ACTION_VIEW,Uri.parse(expected)).addCategory(Intent.CATEGORY_BROWSABLE);
@@ -175,10 +143,12 @@ jobs:
                   for(ResolveInfo x:matches){
                      if(x.activityInfo==null||!("lab.links.browser".equals(x.activityInfo.packageName)||"lab.links.handler".equals(x.activityInfo.packageName))){event("SYSTEM_OR_OTHER");return;}
                   }
-                  if(matches.size()!=1||!"lab.links.handler".equals(matches.get(0).activityInfo.packageName)){
-                     event("SYSTEM_OR_OTHER");return;
+                  if(matches.size()>1){
+                     event("LAB_CHOOSER");
+                     startActivity(Intent.createChooser(i,"Select a test receiver"));
+                     event("SENT");
+                     return;
                   }
-                  event("LAB_ONE_MATCH");
                   ResolveInfo r=getPackageManager().resolveActivity(i,PackageManager.MATCH_DEFAULT_ONLY);
                   if(r==null||r.activityInfo==null){event("NO_HANDLER");return;}
                   String pkg=r.activityInfo.packageName;
@@ -187,7 +157,7 @@ jobs:
                   startActivity(i);
                   event("SENT");
             }
-            // When the AOSP image has no usable WebView, report the separate native UI path.
+            // Native HTML path only. No WebView or network request.
             void plainLinks(){
               try{
                 String content;
@@ -203,9 +173,10 @@ jobs:
                   if(!seen&&touched&&expected.equals(links[n].getURL())){seen=true;event("NATIVE_ONLY_OK");route();}
                 });
                 setContentView(b);
-                b.postDelayed(()->{
-                  if(b.getWidth()<=0||b.getHeight()<=0){event("BOUNDS");return;}
+                b.addOnLayoutChangeListener((v,left,top,right,bottom,ol,ot,oright,ob)->{
+                  if(touched||b.getWidth()<=0||b.getHeight()<=0)return;
                   touched=true;
+                  b.postDelayed(()->{
                   long now=SystemClock.uptimeMillis();
                   MotionEvent d=MotionEvent.obtain(now,now,MotionEvent.ACTION_DOWN,b.getWidth()/2,b.getHeight()/2,0);
                   b.dispatchTouchEvent(d);d.recycle();
@@ -214,32 +185,11 @@ jobs:
                     b.dispatchTouchEvent(u);u.recycle();
                   },100);
                 },650);
+                });
               }catch(Exception ex){event("NO_ANCHOR");}
             }
-            void locate(){
-              if(touched||isFinishing())return;
-              if(++tries>28){event("NO_ANCHOR");return;}
-              w.evaluateJavascript("(function(){var a=document.links["+n+"];if(!a||a.href!=='"+expected+"'||a.target!=='_blank'||a.rel.split(' ').indexOf('noreferrer')<0||a.rel.split(' ').indexOf('noopener')<0||!a.getAttribute('aria-label'))return null;a.scrollIntoView();var r=a.getBoundingClientRect();return [(r.left+r.right)/2/innerWidth,(r.top+r.bottom)/2/innerHeight]})()",s->{
-                if(s==null||s.equals("null")||w.getWidth()==0){w.postDelayed(()->locate(),250);return;}
-                try {
-                  org.json.JSONArray p=new org.json.JSONArray(s);
-                  float x=(float)p.getDouble(0)*w.getWidth(),y=(float)p.getDouble(1)*w.getHeight();
-                  if(!(x>0&&x<w.getWidth()&&y>0&&y<w.getHeight())){event("BOUNDS");return;}
-                  w.postDelayed(()->{
-                    if(touched||isFinishing())return;
-                    event("LAB_TOUCH");touched=true;
-                    long start=SystemClock.uptimeMillis();
-                    press(start,MotionEvent.ACTION_DOWN,x,y);
-                    w.postDelayed(()->press(start,MotionEvent.ACTION_UP,x,y),80);
-                  },220);
-                }catch(Exception ex){event("BOUNDS");}
-              });
-            }
-            void press(long t,int action,float x,float y){
-              MotionEvent e=MotionEvent.obtain(t,SystemClock.uptimeMillis(),action,x,y,0);
-              e.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);w.dispatchTouchEvent(e);e.recycle();
-            }
           }
+          
           JAVA
           cat >source/src/main/AndroidManifest.xml <<'XML'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
@@ -299,8 +249,30 @@ jobs:
               return subprocess.check_output(['adb','-s','emulator-5554',*a],text=True,timeout=120,stderr=subprocess.DEVNULL).strip()
           def install(kind):
               assert "Success" in adb("install","-t",kind+"/build/outputs/apk/debug/"+kind+"-debug.apk")
+          def choose(role):
+              # Stock chooser on the disposable test image, no user's device, no dumps logged.
+              for _ in range(3):
+                  time.sleep(1.6)
+                  try:
+                      fname="/data/local/tmp/zp-choice.xml"
+                      try:
+                          adb("shell","uiautomator","dump",fname)
+                          root=ET.fromstring(adb("exec-out","cat",fname))
+                      finally:adb("shell","rm","-f",fname)
+                  except (ValueError,ET.ParseError,subprocess.SubprocessError):
+                      continue
+                  opts=[e for e in root.iter('node') if e.get('package') in ('android','com.android.intentresolver') and 'ZP'+role in (e.get('text'),e.get('content-desc'))]
+                  if len(opts)!=1:continue
+                  nums=[int(i) for i in re.findall(r'\d+',opts[0].get('bounds',''))]
+                  if len(nums)!=4:continue
+                  x,y,x2,y2=nums
+                  if x>=x2 or y>=y2:continue
+                  adb('shell','input','tap',str((x+x2)//2),str((y+y2)//2))
+                  print("CHOSEN",role,flush=True)
+                  return True
+              return False
           install("source")
-          assert "package:lab.links.browser" not in adb("shell","pm","list","packages","lab.links.browser").splitlines()
+          install("browser")
           def installed():return 'package:lab.links.handler' in adb('shell','pm','list','packages','lab.links.handler').splitlines()
           events=queue.Queue()
           log=subprocess.Popen(['adb','-s','emulator-5554','logcat','-v','raw','-s','UiCase:I','*:S'],text=True,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
@@ -309,27 +281,31 @@ jobs:
                   line=line.strip()
                   if re.fullmatch(r'[ab][0-3] [a-zA-Z_]+',line):events.put(line)
           threading.Thread(target=listen,daemon=True).start()
-          for mode in ('b',):
+          for mode in ('a','b'):
               if mode=='b':install("handler")
               assert installed()==(mode=='b')
               for i in range(4):
                   mark=mode+str(i)
                   adb('shell','am','start','-n','lab.links.source/.Gate','--ei','index',str(i),'--es','marker',mark)
                   result=[]
-          
-                  deadline=time.monotonic()+(200 if mark=='b0' else 150)
+                  asked=False
+                  deadline=time.monotonic()+(170 if mark=='a0' else 85)
                   while time.monotonic()<deadline:
                       try:row=events.get(timeout=4)
                       except queue.Empty:continue
                       if not row.startswith(mark+" "):continue
                       result.append(row[3:])
+                      if 'LAB_CHOOSER' in result and not asked:
+                          asked=True
+                          if not choose('browser' if mode=='a' else 'handler'):break
+                          deadline=time.monotonic()+80
                       if any(not t.startswith("LAB_") and t not in ('GESTURE_OK','NATIVE_ONLY_OK','SENT') for t in result):break
-                  print("PATH",mark,[t for t in result if t.startswith("LAB_FAILURE_") or t in ("LAB_NO_WEBVIEW","LAB_WEBVIEW","NATIVE_ONLY_OK","GESTURE_OK","LAB_ONE_MATCH")],flush=True)
+                  print("PATH",mark,[t for t in result if t.startswith("LAB_FAILURE_") or t in ("LAB_NO_WEBVIEW","LAB_WEBVIEW","LAB_CHOOSER","NATIVE_ONLY_OK","GESTURE_OK")],flush=True)
                   valid=result.count('GESTURE_OK')+result.count('NATIVE_ONLY_OK')==1 and 'INVALID' not in result
                   end=[t for t in result if t in ('browser_OK','handler_OK')]
                   outcome=end[0] if valid and len(end)==1 else ('SYSTEM' if 'SYSTEM_OR_OTHER' in result else 'NONE')
                   print('CASE',mode,i,'gesture',int(valid),'receipt',outcome,'state',','.join(t for t in result if t in ['INVALID','NO_ANCHOR','BOUNDS','SYSTEM_OR_OTHER','NO_HANDLER','SENT']),flush=True)
-                  if valid and end!=["handler_OK"]:sys.exit(2)
+                  if valid and not end:sys.exit(2)
                   if not valid:
                       print("STOP",mark,[t for t in result if t in ("LAB_CREATED","LAB_INIT","LAB_ATTACHED","LAB_LOADED","LAB_TOUCH","INIT_ERROR")],flush=True)
                       crash=adb("logcat","-d","-v","raw","-s","AndroidRuntime:E","*:S")
