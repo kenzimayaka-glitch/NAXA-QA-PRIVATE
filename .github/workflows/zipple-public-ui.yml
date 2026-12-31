@@ -1,4 +1,4 @@
-name: ZippLe layout at 200 percent
+name: ZippLe Android link receipt 26
 on:
   push:
     branches: ['qa/zipple-ui-public-4ddc25c2']
@@ -10,11 +10,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [26, 35]
+        api: [26]
     runs-on: ubuntu-24.04
-    timeout-minutes: 19
+    timeout-minutes: 26
     steps:
-      - name: Compose semantics and text layout with simulated Android SDK
+      - name: Offline sample UI with test-only handlers
         env:
           API: ${{ matrix.api }}
         shell: bash
@@ -24,249 +24,295 @@ jobs:
           cd "$work"
           export JAVA_HOME="$JAVA_HOME_17_X64"
           export PATH="$JAVA_HOME/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
-          trap 'rm -rf "$work"' EXIT
-          sdkmanager "platforms;android-35" "build-tools;35.0.0" > sdk.log 2>&1 || { echo SDK_UNAVAILABLE; exit 1; }
-          mkdir -p scene/src/main scene/src/test/java
-          cat > scene/src/test/java/Readability.kt <<'KT'
-          package lab.scene
-          import androidx.compose.foundation.layout.*
-          import androidx.compose.foundation.verticalScroll
-          import androidx.compose.foundation.rememberScrollState
-          import androidx.compose.foundation.shape.RoundedCornerShape
-          import androidx.compose.material3.*
-          import androidx.compose.runtime.*
-          import androidx.compose.ui.Modifier
-          import androidx.compose.ui.platform.LocalDensity
-          import androidx.compose.ui.platform.LocalLayoutDirection
-          import androidx.compose.ui.semantics.SemanticsActions
-          import androidx.compose.ui.test.*
-          import androidx.compose.ui.test.junit4.createComposeRule
-          import androidx.compose.ui.text.TextLayoutResult
-          import androidx.compose.ui.unit.*
-          import org.json.*
-          import org.junit.*
-          import org.junit.runner.RunWith
-          import org.robolectric.RobolectricTestRunner
-          import org.robolectric.annotation.Config
-          import org.robolectric.annotation.GraphicsMode
-          
-          // Static test inputs, no permission or business logic.
-          private data class Tab(val id:String)
-          private val portalPages=listOf("tickets","team","intelligence","profile","planning","notifications","hr","objectives","training","incidents").map(::Tab)
-          
-          internal fun inboxDestination(raw:String, availableRoutes:Set<String>):String? {
-              val route=when(raw){
-                  "station" -> "stations"
-                  "erp" -> "bulk3"
-                  "cash","crm","billing" -> raw
-                  else -> portalPages.firstOrNull { it.id==raw }?.id ?: return null
-              }
-              return route.takeIf { it in availableRoutes }
+          export ANDROID_SERIAL=emulator-5554
+          export ANDROID_USER_HOME="$work/sdk-home"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          cleanup() { if test -n "${avdpid:-}"; then adb -s emulator-5554 emu kill >/dev/null 2>&1 || true; fi; rm -rf "$work"; }
+          trap cleanup EXIT
+          arch=x86_64
+          if [[ "$API" == 26 ]];then arch=x86;fi
+          img="system-images;android-$API;default;$arch"
+          echo "TOOLS $API"
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "emulator" "$img" > sdk.log 2>&1 || { echo SDK_UNAVAILABLE; exit 1; }
+          avdmanager create avd --name zplab --device pixel_2 --package "$img" --path "$ANDROID_AVD_HOME/zplab.avd" --force </dev/null > avd.log 2>&1 || { echo AVD_UNAVAILABLE; tail -5 avd.log;exit 1; }
+          if [[ ! -s "$ANDROID_AVD_HOME/zplab.ini" || ! -s "$ANDROID_AVD_HOME/zplab.avd/config.ini" ]]; then
+            echo AVD_INCOMPLETE; tail -5 avd.log;exit 1
+          fi
+          emulator -list-avds | grep -x zplab
+          accel=off
+          if [[ -r /dev/kvm && -w /dev/kvm ]] && emulator -accel-check >/dev/null 2>&1;then accel=on;fi
+          if [[ "$accel" == off ]];then export ANDROID_I_WANT_MY_TCG=yes;fi
+          echo "BOOT accel=$accel"
+          adb start-server
+          emulator -avd zplab -accel "$accel" -port 5554 -no-window -gpu swiftshader_indirect -no-boot-anim -no-snapshot -noaudio -no-metrics -memory 2400 -cores 2 -skin 540x960 -camera-back none -camera-front none > emulator.log 2>&1 &
+          avdpid=$!
+          mkdir -p source/src/main/assets
+          cat > links.tsx <<'TS'
+          import React,{useState} from 'react'
+          import {renderToStaticMarkup} from 'react-dom/server'
+          const brands={facebook:"Facebook",instagram:"Instagram",tiktok:"TikTok",whatsapp:"WhatsApp"}
+          const officialMarks:Readonly<Partial<Record<string,string>>> = Object.freeze({})
+          const names:Record<string,string>=brands
+          function BrandLabel({network,fallback}:{network:string,fallback:string}){
+           const [broken,hide]=useState(false)
+           const src=officialMarks[network]
+           return src&&!broken?<img src={src} width="24" height="24" alt="" aria-hidden="true"
+             onError={()=>hide(true)}/>:<bdi>{fallback}</bdi>
           }
-          
-          internal fun allergenSummary(item:JSONObject,ar:Boolean,en:Boolean,guest:Boolean=false):String {
-              val check=when {
-                  guest && ar -> "تأكد من مسببات الحساسية مع الموظفين."
-                  guest && en -> "Check allergens with staff."
-                  guest -> "Vérifiez les allergènes auprès du personnel."
-                  ar -> "تحقق من مسببات الحساسية مع المطبخ"
-                  en -> "Check allergens with the kitchen"
-                  else -> "Allergènes à vérifier en cuisine"
-              }
-              val raw=item.opt("allergens")
-              val source=when(raw){
-                  is String -> {
-                      val s=raw.trim()
-                      if(s.startsWith("[") && s.endsWith("]"))runCatching{JSONArray(s)}.getOrNull() ?: return check
-                      else JSONArray().put(s)
-                  }
-                  is JSONArray -> raw
-                  else -> return check
-              }
-              val names=mutableListOf<String>()
-              var incomplete=false
-              for(i in 0 until source.length()){
-                  val value=source.opt(i)
-                  val name=when(value){
-                      is String -> value.trim()
-                      is JSONObject -> (value.opt("name") as? String)?.trim()
-                      else -> null
-                  }
-                  if(name.isNullOrBlank() || name.equals("null",true) || name.startsWith("{") || name=="[]"){
-                      incomplete=true
-                  }else names.add(name)
-              }
-              if(names.isEmpty())return check
-              val title=if(ar)"مسببات الحساسية" else if(en)"Allergens" else "Allergènes"
-              return title+" · "+names.joinToString(if(ar)"، " else ", ")+if(incomplete)" · "+check else ""
+          function Links(){
+           const t=(fr:string,eng:string,ar:string)=>fr
+           const profiles:Record<string,string>=Object.fromEntries(Object.keys(brands).map(k=>[k,"https://"+k+".example.invalid/ui/demo"]))
+           const socials=Object.keys(profiles).filter(k=>k!=="whatsapp")
+           const invite=t("Voir l’invitation au groupe WhatsApp","View the WhatsApp group invitation","عرض دعوة مجموعة WhatsApp")
+           return <section>
+             {socials.length>0&&<nav aria-label={t("Suivez-nous","Follow us","تابعونا")}
+               style={{display:"flex",flexWrap:"wrap",alignItems:"center",gap:"0.75rem",width:"100%"}}>
+              <strong style={{flexBasis:"100%"}}>{t("Suivez-nous","Follow us","تابعونا")}</strong>
+              {socials.map(k=><a key={k} style={{padding:"12px",justifyContent:"center",minWidth:"48px"}} href={profiles[k]} rel="noopener noreferrer nofollow" referrerPolicy="no-referrer" target="_blank"
+                aria-label={t("Ouvrir la page "+names[k],"Open "+names[k]+" profile","فتح صفحة "+names[k])}>
+                <BrandLabel network={k} fallback={names[k]}/></a>)}
+             </nav>}
+             {profiles.whatsapp&&<div style={{minWidth:0,maxWidth:"100%"}}>
+              <a href={profiles.whatsapp} target="_blank" rel="noopener noreferrer nofollow" referrerPolicy="no-referrer"
+                 aria-label={invite} aria-describedby="zp-wa-choice"><BrandLabel network="whatsapp" fallback={invite}/></a>
+              <p id="zp-wa-choice">{t("Vous décidez dans WhatsApp si vous rejoignez le groupe. Les membres pourront alors voir votre numéro.",
+                "You decide in WhatsApp whether to join. Group members may then see your phone number.",
+                "تختار داخل WhatsApp ما إذا كنت تريد الانضمام. عند الانضمام قد يظهر رقم هاتفك لأعضاء المجموعة.")}</p>
+             </div>}
+           </section>
           }
-          
-          private val LocalAccessArabic=staticCompositionLocalOf{false}
-          private class Words(val en:Boolean,val ar:Boolean) {
-              operator fun invoke(fr:String,english:String):String=when {
-                  ar -> when(fr){
-                      "Ouvrir l’espace concerné" -> "فتح المساحة المعنية"
-                      else->error("missing translation")
-                  }
-                  en -> english
-                  else -> fr
-              }
-          }
-          @Composable private fun AllergenSample(item:JSONObject,idx:Int,t:Words){
-              val ar=t.ar
-              val en=t.en
-              when(idx){
-                  0 -> {
-              Text(allergenSummary(item,ar,en),
-                  style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurface)
-                  }
-                  1 -> {
-                  Surface(shape=RoundedCornerShape(12.dp),color=MaterialTheme.colorScheme.errorContainer,
-                      contentColor=MaterialTheme.colorScheme.onErrorContainer){
-                      Text(allergenSummary(item,ar,en),Modifier.fillMaxWidth().padding(10.dp),
-                          style=MaterialTheme.typography.labelLarge)
-                  }
-                  }
-                  else -> {
-              Text(allergenSummary(item,LocalAccessArabic.current,t.en,guest=true))
-                  }
-              }
-          }
-          @RunWith(RobolectricTestRunner::class)
-          @Config(sdk=[SDK_LEVEL],qualifiers="w360dp-h800dp-xxhdpi")
-          @GraphicsMode(GraphicsMode.Mode.NATIVE)
-          class Readability {
-              @get:Rule val ui=createComposeRule()
-              private val noted=mutableSetOf<String>()
-              private fun legible(label:String){
-                  val node=ui.onNodeWithText(label, useUnmergedTree=true)
-                  node.performScrollTo().assertIsDisplayed()
-                  val results=mutableListOf<TextLayoutResult>()
-                  node.performSemanticsAction(SemanticsActions.GetTextLayoutResult){action->check(action(results))}
-                  val r=results.single()
-                  // GetTextLayoutResult may describe a paragraph using its parent max width.
-                  // Measure advances, number of lines, unelided ends and reflow at the node width.
-                  val fitted=androidx.compose.ui.text.MultiParagraph(
-                      intrinsics=r.multiParagraph.intrinsics,
-                      constraints=androidx.compose.ui.unit.Constraints(maxWidth=r.size.width))
-                  check(!r.didOverflowHeight && !fitted.didExceedMaxLines && r.lineCount>0 &&
-                      r.lineCount==fitted.lineCount && r.getLineEnd(r.lineCount-1)==label.length &&
-                      kotlin.math.ceil(fitted.height.toDouble()).toInt()<=r.size.height){"reflow/height mismatch "+locale+" "+label.length+" "+r.size+" "+fitted.height}
-                  for(i in 0 until r.lineCount){
-                      val span=kotlin.math.ceil(kotlin.math.abs(r.getLineRight(i)-r.getLineLeft(i)).toDouble()).toInt()
-                      check(span<=r.size.width && r.getLineEnd(i)==fitted.getLineEnd(i) && !r.isLineEllipsized(i)){"span="+span+" node="+r.size.width+" line="+i+" language="+locale}
-                      if(r.didOverflowWidth && (label=="2 × 500 FCFA" || label=="فتح المساحة المعنية") && locale!=1 && noted.add(label)){
-                          println("MEASURE width="+r.size.width+" span="+span+" parent="+r.multiParagraph.width+" end="+r.getLineEnd(i)+" len="+label.length)
-                      }
-                  }
-                  check(r.layoutInput.density.fontScale==2f)
-                  check(r.layoutInput.layoutDirection==if(locale==2)LayoutDirection.Rtl else LayoutDirection.Ltr)
-              }
-              var locale by mutableIntStateOf(0)
-              @Test fun warnings(){
-                  var surface by mutableIntStateOf(0)
-                  var current by mutableIntStateOf(0)
-                  val states=listOf(JSONObject(),JSONObject().put("allergens",JSONArray()),JSONObject().put("allergens","Lait"),JSONObject().put("allergens",JSONArray().put("Lait").put(JSONObject())),JSONObject().put("allergens",JSONArray().put("Lait").put(JSONObject().put("name","Sesame"))))
-                  ui.setContent {
-                      CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density,2f),LocalAccessArabic provides (locale==2),LocalLayoutDirection provides (if(locale==2)LayoutDirection.Rtl else LayoutDirection.Ltr)){
-                          MaterialTheme(colorScheme=if(current%2==1)darkColorScheme() else lightColorScheme()){
-                              Column(Modifier.width(288.dp).verticalScroll(rememberScrollState())){
-                                  AllergenSample(states[current],surface,Words(locale==1,locale==2))
-                                  Text("2 × 500 FCFA")
-                              }
-                          }
-                      }
-                  }
-                  var seen=0
-                  for(lang in 0..2)for(s in 0..2)for(v in states.indices){
-                      ui.runOnIdle{locale=lang;surface=s;current=v}
-                      val hint=if(s==2)listOf("Vérifiez les allergènes auprès du personnel.","Check allergens with staff.","تأكد من مسببات الحساسية مع الموظفين.")[lang] else listOf("Allergènes à vérifier en cuisine","Check allergens with the kitchen","تحقق من مسببات الحساسية مع المطبخ")[lang]
-                      val title=listOf("Allergènes","Allergens","مسببات الحساسية")[lang]+" · Lait"
-                      val expected=when(v){0,1->hint;2->title;3->title+" · "+hint;else->title+(if(lang==2)"، " else ", ")+"Sesame"}
-                      println("VIEW "+lang+" "+s+" "+v)
-                      legible(expected)
-                      legible("2 × 500 FCFA")
-                      seen++
-                  }
-                  println("ALLERGEN_TEXT_OK states="+seen)
-              }
-              @Test fun displayOnly(){
-                  var selected by mutableStateOf(setOf<String>())
-                  var target by mutableStateOf("")
-                  var clicks=0
-                  ui.setContent {
-                      val t=Words(locale==1,locale==2)
-                      CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density,2f),LocalLayoutDirection provides (if(locale==2)LayoutDirection.Rtl else LayoutDirection.Ltr)){
-                          MaterialTheme{
-                              Column(Modifier.width(288.dp).verticalScroll(rememberScrollState())){
-                                  // Demonstration state only. No account or real navigation.
-                                  inboxDestination(target,selected)?.let{
-                                      OutlinedButton(onClick={clicks++}){Text(t("Ouvrir l’espace concerné","Open related workspace"))}
-                                  }
-                              }
-                          }
-                      }
-                  }
-                  for(lang in 0..2){
-                      val label=listOf("Ouvrir l’espace concerné","Open related workspace","فتح المساحة المعنية")[lang]
-                      ui.runOnIdle{locale=lang;target="";selected=setOf("tickets")}
-                      ui.onNodeWithText(label).assertDoesNotExist()
-                      ui.runOnIdle{target="unknown"}
-                      ui.onNodeWithText(label).assertDoesNotExist()
-                      ui.runOnIdle{target="tickets"}
-                      legible(label)
-                      ui.onNodeWithText(label).assertHasClickAction().performClick()
-                      ui.runOnIdle{check(clicks==lang+1);selected=emptySet()}
-                      ui.onNodeWithText(label).assertDoesNotExist()
-                  }
-                  println("SYNTHETIC_DESTINATIONS_OK states=12 clicks="+clicks)
-              }
-          }
-          KT
-          sha256sum scene/src/test/java/Readability.kt
-          sed -i "s/SDK_LEVEL/$API/" scene/src/test/java/Readability.kt
+          const html=renderToStaticMarkup(<Links/>)
+          if((html.match(/<a /g)||[]).length!==4)throw Error("links")
+          console.log('<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src \'none\';style-src \'unsafe-inline\'"></head><body>'+html+'</body></html>')
+          TS
+          npm install --no-save --no-fund --no-audit --ignore-scripts react@18.3.1 react-dom@18.3.1 esbuild@0.25.12 >/dev/null
+          node_modules/.bin/esbuild links.tsx --platform=node --format=cjs --outfile=links.cjs
+          node links.cjs >source/src/main/assets/links.html
+          sha256sum links.tsx source/src/main/assets/links.html
           cat >settings.gradle <<'GR'
           pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
           dependencyResolutionManagement { repositories { google(); mavenCentral() } }
-          rootProject.name='SampleScene'
-          include ':scene'
+          rootProject.name='FictitiousLinks'
+          include ':source',':browser',':handler'
           GR
-          cat >gradle.properties <<'PROP'
-          android.useAndroidX=true
-          org.gradle.jvmargs=-Xmx2200m
-          kotlin.compiler.execution.strategy=in-process
-          PROP
-          cat >scene/build.gradle <<'GR'
-          plugins {
-           id 'com.android.application' version '8.7.3'
-           id 'org.jetbrains.kotlin.android' version '2.0.21'
-           id 'org.jetbrains.kotlin.plugin.compose' version '2.0.21'
-          }
-          android {
-           namespace "lab.scene"
-           compileSdk 35
-           defaultConfig { applicationId "lab.scene"; minSdk 26; targetSdk 35; versionCode 1; versionName "lab" }
-           testOptions { unitTests.includeAndroidResources = true }
-           buildFeatures { compose true }
-           compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
-           kotlinOptions { jvmTarget='17' }
-          }
-          dependencies {
-           implementation platform("androidx.compose:compose-bom:2025.02.00")
-           implementation "androidx.activity:activity-compose:1.9.3"
-           implementation "androidx.compose.ui:ui"
-           implementation "androidx.compose.material3:material3"
-           debugImplementation "androidx.compose.ui:ui-test-manifest"
-           testImplementation "androidx.compose.ui:ui-test-junit4"
-           testImplementation "org.robolectric:robolectric:4.14.1"
-           testImplementation "junit:junit:4.13.2"
+          cat >build.gradle <<'GR'
+          plugins { id 'com.android.application' version '8.7.3' apply false }
+          subprojects {
+            apply plugin:'com.android.application'
+            def key=project.name
+            android {
+              namespace "lab.links.$key"
+              compileSdk 35
+              defaultConfig { applicationId "lab.links.$key"; minSdk 26; targetSdk 35; versionCode 1; versionName "lab" }
+            }
           }
           GR
-          echo '<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application android:testOnly="true" android:allowBackup="false"/></manifest>' > scene/src/main/AndroidManifest.xml
+          mkdir -p source/src/main/java
+          cat >source/src/main/java/Gate.java <<'JAVA'
+          package lab.links.source;
+          import android.app.Activity;
+          import android.os.*;
+          import android.webkit.*;
+          import android.view.MotionEvent;
+          import android.content.Intent;
+          import android.content.pm.*;
+          import android.net.Uri;
+          import android.util.Log;
+          public class Gate extends Activity {
+            WebView w; boolean touched,seen; int n; String marker,expected; int tries;
+            void event(String s){Log.i("UiCase",marker+" "+s);
+              if(!s.startsWith("LAB_")&&!s.equals("GESTURE_OK")&&!s.equals("NATIVE_ONLY_OK"))finish();
+            }
+            @Override public void onCreate(Bundle state) {
+              super.onCreate(state);
+              n=getIntent().getIntExtra("index",-1);
+              marker=getIntent().getStringExtra("marker");
+              if(n<0||n>=4||marker==null||!marker.matches("[ab][0-3]")){finish();return;}
+              expected="https://"+new String[]{"facebook","instagram","tiktok","whatsapp"}[n]+".example.invalid/ui/demo";
+              event("LAB_CREATED");
+              setContentView(new android.widget.FrameLayout(this));
+              getWindow().getDecorView().postDelayed(()->{try{loadView();}catch(Throwable x){
+                  Throwable root=x;
+                  for(int z=0;z<4&&root.getCause()!=null;z++)root=root.getCause();
+                  String type=root.getClass().getSimpleName();
+                  event("LAB_FAILURE_"+(type.matches("[A-Za-z]{2,55}")?type:"Other"));
+                  plainLinks();
+              }},700);
+            }
+            void loadView(){
+              if(WebView.getCurrentWebViewPackage()==null){event("LAB_NO_WEBVIEW");plainLinks();return;}
+              event("LAB_WEBVIEW");
+              event("LAB_INIT");
+              w=new WebView(this);setContentView(w);
+              event("LAB_ATTACHED");
+              w.getSettings().setJavaScriptEnabled(true);
+              w.getSettings().setBlockNetworkLoads(true);
+              w.getSettings().setAllowContentAccess(false);
+              w.getSettings().setSupportMultipleWindows(false);
+              w.setWebViewClient(new WebViewClient(){
+                @Override public void onPageFinished(WebView v,String u){
+                  if(u.equals("file:///android_asset/links.html")) {event("LAB_LOADED");w.postDelayed(()->locate(),650);}
+                }
+                @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest req) {
+                  if(!touched||seen||!req.isForMainFrame()||!req.hasGesture()||!expected.equals(req.getUrl().toString())){
+                    event("INVALID");return true;
+                  }
+                  seen=true;
+                  event("GESTURE_OK");
+                  route();
+                  return true;
+                }
+              });
+              w.loadUrl("file:///android_asset/links.html");
+            }
+            void route(){
+                  Intent i=new Intent(Intent.ACTION_VIEW,Uri.parse(expected)).addCategory(Intent.CATEGORY_BROWSABLE);
+                  ResolveInfo r=getPackageManager().resolveActivity(i,PackageManager.MATCH_DEFAULT_ONLY);
+                  if(r==null||r.activityInfo==null){event("NO_HANDLER");return;}
+                  String pkg=r.activityInfo.packageName;
+                  if(!("lab.links.browser".equals(pkg)||"lab.links.handler".equals(pkg))){event("SYSTEM_OR_OTHER");return;}
+                  i.putExtra("marker",marker);
+                  startActivity(i);
+                  event("SENT");
+            }
+            // When the AOSP image has no usable WebView, report the separate native UI path.
+            void plainLinks(){
+              try{
+                String content;
+                try(java.util.Scanner scan=new java.util.Scanner(getAssets().open("links.html"),"UTF-8")){
+                   content=scan.useDelimiter("\\A").next();
+                }
+                android.text.Spanned rich=android.text.Html.fromHtml(content,android.text.Html.FROM_HTML_MODE_LEGACY);
+                android.text.style.URLSpan[] links=rich.getSpans(0,rich.length(),android.text.style.URLSpan.class);
+                if(links.length!=4||!expected.equals(links[n].getURL())){event("NO_ANCHOR");return;}
+                android.widget.Button b=new android.widget.Button(this);
+                b.setText(rich.subSequence(rich.getSpanStart(links[n]),rich.getSpanEnd(links[n])).toString());
+                b.setOnClickListener(v->{
+                  if(!seen&&touched&&expected.equals(links[n].getURL())){seen=true;event("NATIVE_ONLY_OK");route();}
+                });
+                setContentView(b);
+                b.postDelayed(()->{
+                  if(b.getWidth()<=0||b.getHeight()<=0){event("BOUNDS");return;}
+                  touched=true;
+                  long now=SystemClock.uptimeMillis();
+                  MotionEvent d=MotionEvent.obtain(now,now,MotionEvent.ACTION_DOWN,b.getWidth()/2,b.getHeight()/2,0);
+                  b.dispatchTouchEvent(d);d.recycle();
+                  b.postDelayed(()->{
+                    MotionEvent u=MotionEvent.obtain(now,SystemClock.uptimeMillis(),MotionEvent.ACTION_UP,b.getWidth()/2,b.getHeight()/2,0);
+                    b.dispatchTouchEvent(u);u.recycle();
+                  },100);
+                },650);
+              }catch(Exception ex){event("NO_ANCHOR");}
+            }
+            void locate(){
+              if(touched||isFinishing())return;
+              if(++tries>28){event("NO_ANCHOR");return;}
+              w.evaluateJavascript("(function(){var a=document.links["+n+"];if(!a||a.href!=='"+expected+"'||a.target!=='_blank'||!a.relList.contains('noreferrer')||!a.relList.contains('noopener')||!a.getAttribute('aria-label'))return null;a.scrollIntoView();var r=a.getBoundingClientRect();return [(r.left+r.right)/2/innerWidth,(r.top+r.bottom)/2/innerHeight]})()",s->{
+                if(s==null||s.equals("null")||w.getWidth()==0){w.postDelayed(()->locate(),250);return;}
+                try {
+                  org.json.JSONArray p=new org.json.JSONArray(s);
+                  float x=(float)p.getDouble(0)*w.getWidth(),y=(float)p.getDouble(1)*w.getHeight();
+                  if(!(x>0&&x<w.getWidth()&&y>0&&y<w.getHeight())){event("BOUNDS");return;}
+                  w.postDelayed(()->{
+                    if(touched||isFinishing())return;
+                    event("LAB_TOUCH");touched=true;
+                    long start=SystemClock.uptimeMillis();
+                    press(start,MotionEvent.ACTION_DOWN,x,y);
+                    w.postDelayed(()->press(start,MotionEvent.ACTION_UP,x,y),80);
+                  },220);
+                }catch(Exception ex){event("BOUNDS");}
+              });
+            }
+            void press(long t,int action,float x,float y){
+              MotionEvent e=MotionEvent.obtain(t,SystemClock.uptimeMillis(),action,x,y,0);
+              e.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);w.dispatchTouchEvent(e);e.recycle();
+            }
+          }
+          JAVA
+          cat >source/src/main/AndroidManifest.xml <<'XML'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+           <queries><package android:name="lab.links.browser"/><package android:name="lab.links.handler"/></queries>
+           <application android:hardwareAccelerated="false" android:label="Sample" android:testOnly="true" android:allowBackup="false" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+            <activity android:name=".Gate" android:exported="true" android:noHistory="true"/>
+           </application>
+          </manifest>
+          XML
+          cat >Echo.java <<'JAVA'
+          package lab.links.PROBE;
+          public class Echo extends android.app.Activity {
+            @Override public void onCreate(android.os.Bundle state){
+              super.onCreate(state);
+              android.content.Intent i=getIntent();
+              String mark=i.getStringExtra("marker");
+              if(mark!=null&&mark.matches("[ab][0-3]")&&android.content.Intent.ACTION_VIEW.equals(i.getAction())&&i.hasCategory(android.content.Intent.CATEGORY_BROWSABLE)){
+                String name=new String[]{"facebook","instagram","tiktok","whatsapp"}[mark.charAt(1)-'0'];
+                if(("https://"+name+".example.invalid/ui/demo").equals(i.getDataString()))android.util.Log.i("UiCase",mark+" PROBE_OK");
+              }
+              finish();
+            }
+          }
+          JAVA
+          python3 - <<'PY'
+          from pathlib import Path
+          for role in ['browser','handler']:
+              folder=Path(role,'src/main')
+              (folder/'java').mkdir(parents=True)
+              (folder/'java/Echo.java').write_text(Path('Echo.java').read_text().replace('PROBE',role))
+              hosts=['facebook','instagram','tiktok','whatsapp'] if role=='handler' else ['']
+              filters=''
+              for host in hosts:
+                  attr='android:host="'+host+'.example.invalid" android:path="/ui/demo"' if host else ''
+                  extra='' if host else '<data android:scheme="http"/>'
+                  filters+='<intent-filter><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.DEFAULT"/><category android:name="android.intent.category.BROWSABLE"/><data android:scheme="https" '+attr+'/>'+extra+'</intent-filter>'
+              (folder/'AndroidManifest.xml').write_text('<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application android:allowBackup="false" android:testOnly="true" android:label="Fixture '+role+'"><activity android:name=".Echo" android:exported="true">'+filters+'</activity></application></manifest>')
+          PY
           curl -fsSL --max-time 120 https://services.gradle.org/distributions/gradle-8.10.2-bin.zip -o gradle.zip
           curl -fsSL --max-time 30 https://services.gradle.org/distributions/gradle-8.10.2-bin.zip.sha256 -o gradle.sha
           echo "$(cat gradle.sha)  gradle.zip" | sha256sum -c -
           unzip -q gradle.zip
-          ./gradle-8.10.2/bin/gradle --no-daemon --max-workers=2 --console=plain -Dorg.gradle.internal.repository.max.retries=4 testDebugUnitTest > build.log 2>&1 || { grep -E '(^\* What went|^Execution failed|Could not resolve|Could not GET|Could not download|error:|^e: |^Plugin |FAILED)' build.log | head -12; test ! -f scene/build/test-results/testDebugUnitTest/TEST-lab.scene.Readability.xml || grep -E '(<failure|MEASURE |Readability.kt:[0-9]+\)|_OK |Caused by:|<testsuite )' scene/build/test-results/testDebugUnitTest/TEST-lab.scene.Readability.xml | cut -c1-350 | head -20; exit 1; }
-          grep -E '(_OK |testsuite |MEASURE )' scene/build/test-results/testDebugUnitTest/TEST-lab.scene.Readability.xml
-          
+          ./gradle-8.10.2/bin/gradle --no-daemon --max-workers=2 --console=plain assembleDebug > build.log 2>&1 || { grep -E '(^\* What went|^Execution failed|^> |error:|^Plugin )' build.log | head -10; exit 1; }
+          echo DEBUG_FIXTURES_READY
+          for i in $(seq 1 180); do
+            kill -0 "$avdpid" || { echo EMULATOR_EXITED;grep -E 'ERROR|FATAL' emulator.log | head -3;exit 1; }
+            if [[ "$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]];then break;fi
+            sleep 4
+          done
+          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+          test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = "$API"
+          [[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" == 1 || "$(adb shell getprop ro.boot.qemu | tr -d '\r')" == 1 ]]
+          echo "AVD_READY $API"
+          python3 - <<'PY'
+          import subprocess,time,sys
+          def adb(*a):
+              return subprocess.check_output(['adb','-s','emulator-5554',*a],text=True,timeout=120,stderr=subprocess.DEVNULL).strip()
+          def install(kind):
+              assert "Success" in adb("install","-t",kind+"/build/outputs/apk/debug/"+kind+"-debug.apk")
+          install("source")
+          install("browser")
+          def installed():return 'package:lab.links.handler' in adb('shell','pm','list','packages','lab.links.handler').splitlines()
+          for mode in ('a','b'):
+              if mode=='b':install("handler")
+              assert installed()==(mode=='b')
+              for i in range(4):
+                  mark=mode+str(i)
+                  adb('shell','am','start','-n','lab.links.source/.Gate','--ei','index',str(i),'--es','marker',mark)
+                  result=[]
+                  for _ in range(150 if mark=="a0" else 65):
+                      time.sleep(1.4)
+                      rows=adb('logcat','-d','-v','raw','-s','UiCase:I','*:S').splitlines()
+                      result=[l[3:] for l in rows if l.startswith(mark+" ")]
+                      if any(not t.startswith("LAB_") and t not in ('GESTURE_OK','NATIVE_ONLY_OK','SENT') for t in result):break
+                  print("PATH",mark,[t for t in result if t.startswith("LAB_FAILURE_") or t in ("LAB_NO_WEBVIEW","LAB_WEBVIEW","NATIVE_ONLY_OK","GESTURE_OK")],flush=True)
+                  valid=result.count('GESTURE_OK')+result.count('NATIVE_ONLY_OK')==1 and 'INVALID' not in result
+                  end=[t for t in result if t in ('browser_OK','handler_OK')]
+                  outcome=end[0] if valid and len(end)==1 else ('SYSTEM' if 'SYSTEM_OR_OTHER' in result else 'NONE')
+                  print('CASE',mode,i,'gesture',int(valid),'receipt',outcome,'state',','.join(t for t in result if t in ['INVALID','NO_ANCHOR','BOUNDS','SYSTEM_OR_OTHER','NO_HANDLER','SENT']),flush=True)
+                  if not valid:
+                      print("STOP",mark,[t for t in result if t in ("LAB_CREATED","LAB_INIT","LAB_ATTACHED","LAB_LOADED","LAB_TOUCH","INIT_ERROR")],flush=True)
+                      crash=adb("logcat","-d","-v","raw","-s","AndroidRuntime:E","*:S")
+                      for name in ["ClassNotFoundException","SecurityException","UnsatisfiedLinkError","MissingWebViewPackageException","IllegalArgumentException","AndroidRuntimeException","NullPointerException"]:
+                          if name in crash:print("CLASS",name)
+                      sys.exit(1)
+                  time.sleep(1.0)
+          PY
