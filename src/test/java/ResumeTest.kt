@@ -11,6 +11,9 @@ import org.junit.Test
 import java.util.concurrent.atomic.AtomicInteger
 
 // An inert rendering signal only. There is no user, permission, PIN or credential here.
+@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(sdk=[35],qualifiers="w360dp-h740dp-xhdpi")
+@org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
 class ResumeTest {
     @get:Rule val rule = createAndroidComposeRule<Harness>()
     @Test fun pendingDisplayIsDeliveredOnceOnResume() {

@@ -1,4 +1,4 @@
-name: Services | API 35 · isolated run
+name: Services | API 35 · native host graphics
 on:
   push:
     branches: ['qa/services-ui-hd-15-20261231']
@@ -11,7 +11,7 @@ jobs:
       matrix:
         api: [35]
     runs-on: ubuntu-24.04
-    timeout-minutes: 41
+    timeout-minutes: 12
     env:
       API: ${{ matrix.api }}
     steps:
@@ -23,63 +23,11 @@ jobs:
           sha256sum -c covers.sha256
           test "$(find src/main/assets -type f | wc -l)" -eq 9
           if test -r /dev/kvm && test -w /dev/kvm; then echo accelerated; else echo software; fi
-      - name: Build isolated instrumentation
+      - name: Native Android 35 host graphics
         run: |
           export JAVA_HOME="$JAVA_HOME_17_X64"
           base=https://services.gradle.org/distributions/gradle-8.10.2-bin.zip
           curl --retry 2 -fsSL "$base" -o /tmp/g.zip
           echo "$(curl --retry 2 -fsSL "$base.sha256")  /tmp/g.zip" | sha256sum -c -
           unzip -q /tmp/g.zip -d /tmp
-          /tmp/gradle-8.10.2/bin/gradle --no-daemon --console=plain assembleDebug assembleDebugAndroidTest
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging build/outputs/apk/debug/*.apk | grep '^application-label' | head -n 12
-      - name: Isolated emulator
-        run: |
-          set -eu
-          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
-          export ANDROID_USER_HOME="$HOME/.android"
-          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
-          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
-          mkdir -p "$ANDROID_AVD_HOME"
-          abi=x86_64
-          if [ "$API" = 26 ]; then abi=x86; fi
-          image="system-images;android-$API;default;$abi"
-          sdkmanager "emulator" "$image" >/dev/null
-          echo no | avdmanager create avd --name sample --path "$ANDROID_AVD_HOME/sample.avd" --package "$image" --force
-          test -s "$ANDROID_AVD_HOME/sample.avd/config.ini"
-          if [ ! -s "$ANDROID_AVD_HOME/sample.ini" ]; then
-            printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-%s\n' "$ANDROID_AVD_HOME/sample.avd" "$API" > "$ANDROID_AVD_HOME/sample.ini"
-          fi
-          printf '\nhw.lcd.width=480\nhw.lcd.height=854\nhw.lcd.density=240\nhw.keyboard=yes\n' >> "$ANDROID_AVD_HOME/sample.avd/config.ini"
-          emulator -list-avds | grep -Fx sample
-          accel=on
-          if ! test -w /dev/kvm; then accel=off; export ANDROID_I_WANT_MY_TCG=yes; fi
-          adb start-server
-          emulator -avd sample -accel "$accel" -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect -memory 3072 -cores 2 -camera-back none -camera-front none >/tmp/visual-emu.log 2>&1 &
-          pid=$!
-          trap 'kill "$pid" 2>/dev/null || true' EXIT
-          for i in $(seq 1 390); do
-            if ! kill -0 "$pid" 2>/dev/null; then grep -E 'ERROR|PANIC|FATAL' /tmp/visual-emu.log | head -5; exit 1; fi
-            if [ $((i % 15)) = 0 ]; then echo "Waiting for Android: $i"; fi
-            if [ "$(timeout 3 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then break; fi
-            sleep 3
-          done
-          if [ "$(timeout 5 adb shell getprop sys.boot_completed | tr -d '\r')" != 1 ]; then grep -E 'ERROR|PANIC|FATAL|accel|WARNING' /tmp/visual-emu.log | tail -10; exit 1; fi
-          test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = "$API"
-          adb shell input keyevent 82
-          echo booted
-          adb install -t build/outputs/apk/debug/*.apk
-          adb install -t build/outputs/apk/androidTest/debug/*.apk
-          # TCG can time out during the first process startup. Prepare only these throwaway packages.
-          pkg=qa.synthetic.services.visual
-          diag() {
-            adb shell dumpsys activity exit-info "$pkg" | grep -oE 'reason=[0-9]+ +[(][A-Z_ ]+[)]' | head -8 || true
-            adb logcat -b crash -d -s AndroidRuntime:E | grep -oE '(java|android|androidx|kotlin|qa.synthetic)[.][A-Za-z.0-9_]+(Exception|Error|Test|Harness)' | sort -u | head -15 || true
-            adb logcat -d -s ActivityManager:I | grep -F 'qa.synthetic.services.visual' | grep -oEi 'timeout|time out|crash|anr|low memory|died|timed out|not responding|failed to attach' | sort | uniq -c || true
-          }
-          trap 'diag; kill "$pid" 2>/dev/null || true' EXIT
-          timeout 200 adb shell cmd package compile -f -m speed "$pkg.test"
-          timeout 280 adb shell cmd package compile -f -m speed "$pkg"
-          timeout 130 adb shell am start -W "$pkg/.Harness" | grep -E '^Status:|^TotalTime:|^WaitTime:' || true
-          sleep 10
-          timeout 600 adb shell am instrument -w -e class "$pkg.VisualTest,$pkg.ResumeTest" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee /tmp/result
-          grep -F 'OK (6 tests)' /tmp/result
+          /tmp/gradle-8.10.2/bin/gradle --no-daemon --console=plain testDebugUnitTest

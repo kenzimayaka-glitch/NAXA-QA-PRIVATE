@@ -8,6 +8,9 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.*
 import org.junit.*
 
+@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(sdk=[35],qualifiers="w360dp-h740dp-xhdpi")
+@org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
 class ContrastTest {
   @get:Rule val rule=createAndroidComposeRule<Harness>()
   @Test fun sampleBackgroundAtTitleAndCount() {
@@ -87,7 +90,7 @@ class ContrastTest {
           }
         }
         check(worst>=4.5f) { "Low contrast: $profile $rtl $worst" }
-        android.util.Log.i("VisualRatio","$profile rtl=$rtl min=$worst")
+        println("$profile rtl=$rtl min=$worst")
       }
     }
   }

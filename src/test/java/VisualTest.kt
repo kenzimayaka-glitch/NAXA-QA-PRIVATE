@@ -17,6 +17,9 @@ import org.junit.*
 import java.util.Locale
 import kotlin.math.*
 
+@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(sdk=[35],qualifiers="w360dp-h740dp-xhdpi")
+@org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
 class VisualTest {
  @get:Rule val rule = createAndroidComposeRule<Harness>()
  private val keys = listOf("beaute","coiffure","couture","garage","nettoyage","parfumerie","photo_evenementiel","pressing","reparation")
