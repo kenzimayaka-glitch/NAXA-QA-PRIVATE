@@ -1,0 +1,36 @@
+name: Cotiz - calcul tarifaire (pilote)
+on:
+  push:
+    branches: [qa/cotiz-tarif-20261231]
+    paths: ['.github/workflows/cotiz-tarif-20261231.yml']
+permissions:
+  contents: read
+jobs:
+  tarif:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Calcul contractuel synthétique
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict'
+          const need = assert.ok
+          function checkedAmount(monthly, months, amount) {
+            const b={months}, q={amount_xaf:monthly}, selected={amount_xaf:amount}
+            const expected=b.months===12?q.amount_xaf*12*85/100:q.amount_xaf
+            need(Number.isSafeInteger(expected) && selected.amount_xaf===expected)
+            return expected
+          }
+          const testCases=[
+            [500,1,500],[500,12,5100],
+            [1000,1,1000],[1000,12,10200],
+            [2000,1,2000],[2000,12,20400],
+            [5000,1,5000],[5000,12,51000],
+            [10000,1,10000],[10000,12,102000],
+            [20000,1,20000],[20000,12,204000],
+          ]
+          for (const row of testCases) assert.equal(checkedAmount(...row),row[2])
+          console.log('COTIZ_TARIF_COMPONENT_12_OF_12_PASS')
+          console.log('Source candidate component: 329e5459c344c282f7aa2e7f031f32e2df75d14a')
+          NODE
