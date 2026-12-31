@@ -1,24 +1,40 @@
-name: BootiK public UI dialogue excerpts
+name: BootiK public UI targeted Android components
 on:
   push:
     branches: ['qa/bootik-ui-samples-da134c46']
-    paths: ['.github/workflows/bootik-samples.yml', 'dialogs/**']
+    paths: ['.github/workflows/bootik-samples.yml', 'dialogs/**', 'sample/**']
 permissions:
   contents: read
 jobs:
   ui:
     if: github.repository == 'kenzimayaka-glitch/NAXA-QA-PRIVATE' && github.event.repository.private == false && github.actor == 'kenzimayaka-glitch'
     runs-on: ubuntu-24.04
-    timeout-minutes: 27
+    timeout-minutes: 38
     defaults:
       run:
         shell: bash
-        working-directory: dialogs
+        working-directory: .
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Verify public UI excerpts
+      - name: Verify sample
+        working-directory: sample
+        run: |
+          python3 - <<'PY'
+          import json,hashlib,pathlib
+          origin=json.load(open('origin.json'))
+          assert origin['source']=='da134c4658acfe5bd792a6ad22cb82dc665d1059'
+          print('SOURCE',origin['source'])
+          for name,r in origin['components'].items():
+              lines=pathlib.Path(r['file']).read_bytes().splitlines(keepends=True)
+              start=r['line']-1
+              sha=hashlib.sha256(b''.join(lines[start:start+r['last']-r['first']+1])).hexdigest()
+              assert sha==r['sha256'],name
+              print('EXACT',name,sha)
+          PY
+      - name: Verify dialogs
+        working-directory: dialogs
         run: |
           python3 - <<'PY'
           import json,hashlib,pathlib
@@ -41,27 +57,20 @@ jobs:
           curl --retry 2 -fsSL "https://services.gradle.org/distributions/$dist" -o /tmp/dist.zip
           echo "$(curl --retry 2 -fsSL https://services.gradle.org/distributions/$dist.sha256)  /tmp/dist.zip" | sha256sum --check
           unzip -q /tmp/dist.zip -d /tmp
-      - name: Compile the component pair
-        run: |
-          export JAVA_HOME="$JAVA_HOME_17_X64"
-          if ! /tmp/gradle-8.13/bin/gradle --no-daemon --max-workers=2 :app:assembleDebug :app:assembleDebugAndroidTest > /tmp/compile.log 2>&1; then
-            grep -E '(^e: |^> |^FAILURE|^Execution failed|[.]kt[s]?:|^Android resource|^ERROR|^  > )' /tmp/compile.log | tail -20 | cut -c1-210 || true
-            exit 1
-          fi
-          cp app/build/outputs/apk/debug/app-debug.apk /tmp/ui.apk
-          cp app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk /tmp/spec.apk
-          sha256sum /tmp/ui.apk /tmp/spec.apk | tee /tmp/binaries.sha256
       - name: Component assertions on two disposable emulators
         env:
           ANDROID_SERIAL: emulator-5554
         run: |
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/bootik-avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           failures=0
           for api in 26 35; do
             echo "BOOT $api"
-            echo no | avdmanager create avd -f -n "sample$api" -k "system-images;android-$api;google_apis;x86_64" --device pixel_2 > /tmp/avd.log 2>&1 || { tail -3 /tmp/avd.log; exit 1; }
-            sed -i -e 's/^hw.lcd.width *=.*/hw.lcd.width=720/' -e 's/^hw.lcd.height *=.*/hw.lcd.height=1280/' -e 's/^hw.lcd.density *=.*/hw.lcd.density=280/' "$HOME/.android/avd/sample$api.avd/config.ini"
-            cmd=("$ANDROID_HOME/emulator/emulator" -avd "sample$api" -port 5554 -memory 2048 -cores 2 -no-snapshot -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -camera-back none -camera-front none)
+            echo no | avdmanager create avd -f -n "sample$api" --path "$ANDROID_AVD_HOME/sample$api.avd" -k "system-images;android-$api;google_apis;x86_64" --device pixel_2 > /tmp/avd.log 2>&1 || { tail -3 /tmp/avd.log; exit 1; }
+            sed -i -e 's/^hw.lcd.width *=.*/hw.lcd.width=720/' -e 's/^hw.lcd.height *=.*/hw.lcd.height=1280/' -e 's/^hw.lcd.density *=.*/hw.lcd.density=280/' "$ANDROID_AVD_HOME/sample$api.avd/config.ini"
+            "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx "sample$api"
+            cmd=("$ANDROID_HOME/emulator/emulator" -avd "sample$api" -port 5554 -memory 2048 -cores 3 -no-snapshot -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -camera-back none -camera-front none)
             adb start-server
             if test -r /dev/kvm && test -w /dev/kvm; then
               "${cmd[@]}" >/tmp/sim.log 2>&1 &
@@ -70,35 +79,66 @@ jobs:
               "${cmd[@]}" -accel off >/tmp/sim.log 2>&1 &
             fi
             pid=$!
-            for count in {1..210}; do
+            sleep 7
+            if ! kill -0 "$pid" 2>/dev/null; then grep -iE "error|PANIC|acceleration|FATAL|WARNING" /tmp/sim.log | tail -8; exit 1; fi
+            if [[ "$api" == 26 ]]; then
+              for project in sample dialogs; do
+                cd "$GITHUB_WORKSPACE/$project"
+                echo "Building $project"
+                export JAVA_HOME="$JAVA_HOME_17_X64"
+                if ! /tmp/gradle-8.13/bin/gradle --no-daemon --max-workers=2 :app:assembleDebug :app:assembleDebugAndroidTest > /tmp/compile.log 2>&1; then
+                  grep -E '(^e: |^> |^FAILURE|^Execution failed|[.]kt[s]?:|^Android resource|^ERROR|^  > )' /tmp/compile.log | tail -20 | cut -c1-210 || true
+                  exit 1
+                fi
+                cp app/build/outputs/apk/debug/app-debug.apk /tmp/$project-ui.apk
+                cp app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk /tmp/$project-spec.apk
+                sha256sum /tmp/$project-ui.apk /tmp/$project-spec.apk | tee /tmp/$project.sha256
+              done
+              cd "$GITHUB_WORKSPACE"
+            fi
+            until_time=$((SECONDS + 480))
+            for count in {1..240}; do
+              if (( SECONDS >= until_time )); then break; fi
               if ! kill -0 "$pid" 2>/dev/null; then grep -iE 'error|PANIC|acceleration|FATAL|WARNING' /tmp/sim.log | tail -7; exit 1; fi
-              if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then break; fi
+              if [[ "$(timeout 5s adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then break; fi
+              if (( count % 45 == 0 )); then echo "boot check $api $count"; fi
               sleep 2
             done
-            test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = "$api"
+            test "$(timeout 10s adb shell getprop ro.build.version.sdk | tr -d '\r')" = "$api"
             test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
             echo "READY $api"
             adb shell input keyevent 82
             adb shell settings put system screen_off_timeout 1800000
             for scale in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global "$scale" 0; done
-            sha256sum --check /tmp/binaries.sha256
-            adb install -t /tmp/ui.apk
-            adb install -t /tmp/spec.apk
-            cases=(gas reduced receipt discard issue partner contracts showcase)
-            if [[ "$api" == 26 ]]; then cases+=(fleet loyalty); fi
-            for case in "${cases[@]}"; do
-              scale=1
-              if [[ "$case" == reduced ]]; then scale=0; fi
-              adb shell settings put global animator_duration_scale "$scale"
-              adb shell settings get global animator_duration_scale | tr -d '\r' | grep -Eq "^$scale([.]0+)?$"
-              adb shell pm clear cm.naxa.bootik | grep Success
-              if timeout 145s adb shell am instrument -w -e class "cm.naxa.bootik.ModalSamples#$case" cm.naxa.bootik.test/androidx.test.runner.AndroidJUnitRunner > /tmp/result 2>&1 && grep -q '^OK (1 test)' /tmp/result; then
-                echo "RESULT $api $case PASS"
-              else
-                failures=$((failures+1))
-                echo "RESULT $api $case FAILED"
-                grep -E 'ModalSamples.kt:|Exception|AssertionError|Process crashed|INSTRUMENTATION_FAILED|Expected|actual' /tmp/result | head -8 | cut -c1-180 || true
-              fi
+            for project in sample dialogs; do
+              case "$api/$project" in
+                26/sample) cases=(installedName entryThenSolo boundaries);;
+                35/sample) cases=(installedName entryThenSolo boundaries);;
+                26/dialogs) cases=(reduced discard receipt gas showcase partner contracts issue fleet loyalty);;
+                35/dialogs) cases=(reduced discard receipt gas showcase partner contracts issue);;
+              esac
+              if [[ "${#cases[@]}" == 0 ]]; then continue; fi
+              sha256sum --check "/tmp/$project.sha256"
+              adb install -t "/tmp/$project-ui.apk"
+              adb install -t "/tmp/$project-spec.apk"
+              class=OverlayJourney18Test
+              if [[ "$project" == dialogs ]]; then class=ModalSamples; fi
+              for case in "${cases[@]}"; do
+                scale=1
+                if [[ "$case" == reduced ]]; then scale=0; fi
+                adb shell settings put global animator_duration_scale "$scale"
+                adb shell settings get global animator_duration_scale | tr -d '\r' | grep -Eq "^$scale([.]0+)?$"
+                adb shell pm clear cm.naxa.bootik | grep Success
+                if timeout 145s adb shell am instrument -w -e class "cm.naxa.bootik.$class#$case" cm.naxa.bootik.test/androidx.test.runner.AndroidJUnitRunner > /tmp/result 2>&1 && grep -q '^OK (1 test)' /tmp/result; then
+                  echo "RESULT $api $case PASS"
+                else
+                  failures=$((failures+1))
+                  echo "RESULT $api $case FAILED"
+                  grep -E 'OverlayJourney18Test.kt:|ModalSamples.kt:|Exception|AssertionError|Process crashed|INSTRUMENTATION_FAILED|Expected|actual' /tmp/result | head -8 | cut -c1-180 || true
+                fi
+              done
+              adb uninstall cm.naxa.bootik.test
+              adb uninstall cm.naxa.bootik
             done
             adb emu kill >/dev/null || true
             wait "$pid" || true
