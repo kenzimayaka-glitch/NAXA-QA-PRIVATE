@@ -1,8 +1,8 @@
-name: BootiK public UI dialogue excerpts
+name: BootiK public UI components
 on:
   push:
     branches: ['qa/bootik-ui-samples-da134c46']
-    paths: ['.github/workflows/bootik-samples.yml', 'dialogs/**']
+    paths: ['.github/workflows/bootik-samples.yml', 'sample/**']
 permissions:
   contents: read
 jobs:
@@ -13,7 +13,7 @@ jobs:
     defaults:
       run:
         shell: bash
-        working-directory: dialogs
+        working-directory: sample
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -62,39 +62,37 @@ jobs:
             echo no | avdmanager create avd -f -n "sample$api" -k "system-images;android-$api;google_apis;x86_64" --device pixel_2 > /tmp/avd.log 2>&1 || { tail -3 /tmp/avd.log; exit 1; }
             cmd=("$ANDROID_HOME/emulator/emulator" -avd "sample$api" -port 5554 -memory 2048 -cores 2 -no-snapshot -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -camera-back none -camera-front none)
             adb start-server
-            if [[ ! -c /dev/kvm ]]; then
-              echo 'Software emulation'
-              "${cmd[@]}" -accel off >/tmp/sim.log 2>&1 &
-            elif test -w /dev/kvm; then
+            if test -r /dev/kvm && test -w /dev/kvm; then
               "${cmd[@]}" >/tmp/sim.log 2>&1 &
             else
-              sudo -n -u "$(id -un)" -g kvm env HOME="$HOME" ANDROID_HOME="$ANDROID_HOME" "${cmd[@]}" >/tmp/sim.log 2>&1 &
+              echo 'Software emulation'
+              "${cmd[@]}" -accel off >/tmp/sim.log 2>&1 &
             fi
             pid=$!
             for count in {1..210}; do
-              if ! kill -0 "$pid" 2>/dev/null; then grep -iE '^sudo:|ERROR|PANIC' /tmp/sim.log | tail -4; exit 1; fi
+              if ! kill -0 "$pid" 2>/dev/null; then grep -iE 'error|PANIC|acceleration|FATAL|WARNING' /tmp/sim.log | tail -7; exit 1; fi
               if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then break; fi
               sleep 2
             done
             test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = "$api"
             test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+            echo "READY $api"
             adb shell input keyevent 82
             adb shell settings put system screen_off_timeout 1800000
             for scale in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global "$scale" 0; done
             sha256sum --check /tmp/binaries.sha256
             adb install -t /tmp/ui.apk
             adb install -t /tmp/spec.apk
-            cases=(gas reduced receipt discard issue partner contracts showcase)
-            if [[ "$api" == 26 ]]; then cases+=(fleet loyalty); fi
-            for case in "${cases[@]}"; do
+            for case in installedName entryThenSolo boundaries; do
               adb shell pm clear cm.naxa.bootik | grep Success
-              if timeout 100s adb shell am instrument -w -e class "cm.naxa.bootik.ModalSamples#$case" cm.naxa.bootik.test/androidx.test.runner.AndroidJUnitRunner > /tmp/result 2>&1 && grep -q '^OK (1 test)' /tmp/result; then
+              if timeout 100s adb shell am instrument -w -e class "cm.naxa.bootik.OverlayJourney18Test#$case" cm.naxa.bootik.test/androidx.test.runner.AndroidJUnitRunner > /tmp/result 2>&1 && grep -q '^OK (1 test)' /tmp/result; then
                 echo "RESULT $api $case PASS"
               else
                 failures=$((failures+1))
                 echo "RESULT $api $case FAILED"
-                grep -E 'ModalSamples.kt:|Exception|AssertionError|Process crashed|INSTRUMENTATION_FAILED|Expected|actual' /tmp/result | head -8 | cut -c1-180 || true
+                grep -E 'OverlayJourney18Test.kt:|Exception|AssertionError|Process crashed|INSTRUMENTATION_FAILED|Expected|actual' /tmp/result | head -8 | cut -c1-180 || true
               fi
+              if [[ "$case" == installedName ]]; then adb logcat -d -s Refonte17:I | grep 'TARGET label' || true; fi
             done
             adb emu kill >/dev/null || true
             wait "$pid" || true
