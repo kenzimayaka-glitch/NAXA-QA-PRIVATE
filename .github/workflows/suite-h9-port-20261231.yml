@@ -21,32 +21,164 @@ jobs:
             test "$(git hash-object "$3")" = "$4"
             echo "SUITE_PUBLIC $3 $4"
           }
-          sourcefile 90c52685126c1d512b07d3e6f3110cfaa8c3e877 docs/apps/naxa-hotel/wave3-candidates/h5-linen-restock-preview.mjs linen.mjs 13913f91994619bd1e8da1eb23126dd3ef956bac
-          sourcefile 90c52685126c1d512b07d3e6f3110cfaa8c3e877 docs/apps/naxa-hotel/wave3-candidates/h11-calendar-preview.mjs calendar.mjs 87f1eec02a8c8d766202b41e2de38b9b3195790f
-      - name: Inspect only the linen and calendar fixtures on the product branch
+          command -v pg_config >/dev/null
+      - name: PostgreSQL transaction model for nine synthetic job labels only
         shell: bash
         run: |
           set -euo pipefail
           umask 077
           cd "$RUNNER_TEMP"
-          cat > check.mjs <<'JS'
-          import assert from "node:assert/strict"
-          import {linenRestockPreview as stock} from "./linen.mjs"
-          import {previewCalendar as parse,exportBusy as encode} from "./calendar.mjs"
-          const siteId="00000000-0000-4000-a000-000000000001",itemId="00000000-0000-4000-a000-000000000002"
-          const row={itemId,label:"test",version:10,clean:3,dirty:1,laundry:0,lost:0,worn:0}
-          const target={siteId,itemId,boardVersion:10,targetUsable:6,targetClean:5}
-          const rows=[row,{...row,itemId:"00000000-0000-4000-a000-000000000003",clean:-2}]
-          const stale=stock({itemId,board:{siteId,rows},target})
-          const entry={uid:"A".repeat(128),start:"20281201",end:"20281203"}
-          const feed=encode([entry],"20281130T090000Z")
-          const longest=Math.max(...feed.split("\r\n").map(l=>l.length))
-          function rejected(s){try{parse(s);return false}catch{return true}}
-          const badStatus=rejected(feed.replace("STATUS:CONFIRMED","STATUS:"))
-          const badOpacity=rejected(feed.replace("TRANSP:OPAQUE","TRANSP:"))
-          console.log("SUITE_OBSERVED",stale.status,longest,badStatus,badOpacity)
-          assert.equal(stale.status,"preview_only")
-          assert.equal(longest,132)
-          assert.equal(badStatus,false);assert.equal(badOpacity,false)
-          JS
-          node check.mjs
+          export PATH="$(pg_config --bindir):$PATH"
+          export PGDATA="$RUNNER_TEMP/db" PGHOST="$RUNNER_TEMP" PGDATABASE=postgres
+          initdb --auth-local=peer --auth-host=reject -D "$PGDATA" --no-locale -E UTF8 >/dev/null
+          pg_ctl -w start -l "$RUNNER_TEMP/pg.log" -o "-k $PGHOST -h ''" >/dev/null
+          trap 'pg_ctl -w -m fast stop >/dev/null || true' EXIT
+          psql -X -q -v ON_ERROR_STOP=1 <<'SQL'
+          -- Ephemeral relational test only. Tables store test vectors, never principals or credentials.
+          create schema fixture;
+          set search_path=fixture,pg_catalog;
+          create table scenarios(actor text primary key, job text unique, hotel int, roster boolean default true,
+           read_ok boolean default false, proposal_ok boolean default false, punch_ok boolean default false, rev int default 1);
+          insert into scenarios(actor,job,hotel)
+           select 'p'||n,r,1 from unnest(array['manager','reception','night_reception','housekeeping','governor','accountant','maintenance','cashier','restaurant_manager']) with ordinality a(r,n);
+          create table slots(hotel int, id int, member text, span int8range not null, rev int not null,
+           primary key(hotel,id), check(not isempty(span)));
+          create table receipts(ticket int primary key,hotel int,member text,slot int,earliest timestamptz,deadline timestamptz,used boolean default false);
+          create table visits(hotel int,slot int,member text,rev int,entry_at timestamptz,exit_at timestamptz,primary key(hotel,slot),
+           check((rev=1 and exit_at is null) or (rev=2 and exit_at>=entry_at and exit_at is not null)));
+          create table journal(hotel int,ev int,actor text,slot int,action text,prior int,after_rev int,stamp timestamptz,ticket int unique,
+           primary key(hotel,ev),check(after_rev=prior+1));
+          create function ensure(ok boolean) returns void language plpgsql as $$
+           begin if ok is distinct from true then raise exception 'unexpected outcome'; end if; end $$;
+          create function plan(a text,h int,i int,m text,b bigint,e bigint,expected int,event int) returns text language plpgsql as $$
+          declare p scenarios; s slots;
+          begin
+           select * into p from scenarios where actor=a and hotel=h and roster and read_ok and proposal_ok for update;
+           if not found then return 'closed'; end if;
+           perform 1 from scenarios where actor=m and roster and hotel=h for update;
+           if not found then return 'unknown'; end if;
+           if b>=e then return 'interval';end if;
+           if exists(select from journal where hotel=h and ev=event) then return 'duplicate'; end if;
+           select * into s from slots where hotel=h and id=i for update;
+           if coalesce(s.rev,0)<>expected then return 'conflict'; end if;
+           if s.member is not null and s.member<>m then return 'separate_replacement';end if;
+           if exists(select from visits where hotel=h and slot=i) then return 'started';end if;
+           if exists(select from slots where member=m and hotel=h and id<>i and span && int8range(b,e,'[)')) then return 'overlap'; end if;
+           insert into slots values(h,i,m,int8range(b,e,'[)'),expected+1)
+           on conflict(hotel,id) do update set span=excluded.span,rev=excluded.rev;
+           insert into journal values(h,event,a,i,'plan',expected,expected+1,clock_timestamp(),null);
+           return 'saved';
+          end $$;
+          create function punch(a text,h int,i int,d text,expected int,sv int,rv int,t int,event int,interrupt boolean default false)
+           returns text language plpgsql as $$
+          declare p scenarios; s slots; v visits; r receipts; observed timestamptz;
+          begin
+           select * into p from scenarios where actor=a and hotel=h and roster and punch_ok and rev=rv for update;
+           if not found then return 'closed'; end if;
+           select * into s from slots where hotel=h and id=i and member=a and rev=sv for update;
+           if not found then return 'assignment';end if;
+           select * into r from receipts where ticket=t and member=a and slot=i and hotel=h for update;
+           if not found or r.used then return 'receipt'; end if;
+           if exists(select from journal where hotel=h and ev=event) then return 'duplicate'; end if;
+           select * into v from visits where hotel=h and slot=i for update;
+           if coalesce(v.rev,0)<>expected then return 'conflict'; end if;
+           if (d='in' and expected<>0) or (d='out' and expected<>1) or d not in ('in','out') then return 'order';end if;
+           observed=clock_timestamp();
+           if observed<r.earliest or observed>=r.deadline or observed<v.entry_at then return 'time';end if;
+           update receipts set used=true where ticket=t and not used;
+           if not found then return 'receipt';end if;
+           if d='in' then insert into visits values(h,i,a,1,observed,null);
+           else update visits set rev=2,exit_at=observed where hotel=h and slot=i;end if;
+           insert into journal values(h,event,a,i,d,expected,expected+1,observed,t);
+           if interrupt then raise exception 'fixture rollback' using errcode='P0002';end if;
+           return 'saved';
+          end $$;
+          do $$
+          declare i int; a text; t timestamptz=clock_timestamp();
+          begin
+           perform ensure((select count(distinct job)=9 from scenarios));
+           for i in 1..9 loop
+              a='p'||i;
+              perform ensure(plan(a,1,i,a,0,100,0,i)='closed');
+              perform ensure(punch(a,1,i,'in',0,1,1,i,i)='closed');
+              update scenarios set read_ok=true where actor=a;
+              perform ensure(plan(a,1,i,a,0,100,0,i)='closed');
+           end loop;
+           perform ensure((select count(*)=0 from journal));
+           update scenarios set proposal_ok=true where actor='p1';
+           for i in 1..9 loop
+              a='p'||i;
+              perform ensure(plan('p1',1,i,a,0,100,0,i)='saved');
+              perform ensure(plan('p1',1,i+30,a,90,120,0,30+i)='overlap');
+              perform ensure(plan('p1',1,i,a,0,50,0,30+i)='conflict');
+              perform ensure(plan('p1',2,i,a,0,120,0,30+i)='closed');
+              perform ensure(punch(a,1,i,'in',0,1,1,i,100+i)='closed');
+           end loop;
+           perform ensure(plan('p1',1,1,'p2',100,200,1,10)='separate_replacement');
+           perform ensure(plan('p1',1,10,'p1',100,200,0,10)='saved');
+           perform ensure(plan('p1',1,10,'p1',200,300,1,10)='duplicate');
+           perform ensure(plan('p1',1,10,'p1',200,300,1,11)='saved');
+           update scenarios set punch_ok=true,rev=2;
+           for i in 1..9 loop
+              a='p'||i;
+              insert into receipts(ticket,hotel,member,slot,earliest,deadline)
+               select i+n*10,1,a,i,t-interval '1 minute',t+interval '20 minutes' from generate_series(0,2)n;
+              perform ensure(punch(a,1,i,'in',0,1,1,i,100+i)='closed');
+              perform ensure(punch(a,1,i,'out',0,1,2,i,100+i)='order');
+              perform ensure(punch(a,2,i,'in',0,1,2,i,100+i)='closed');
+              perform ensure(punch(a,1,10-i+10,'in',0,1,2,i,100+i)='assignment');
+              perform ensure(punch(a,1,i,'in',0,1,2,1+i%9,100+i)='receipt');
+              begin
+               perform ensure(punch(a,1,i,'in',0,1,2,i,100+i,true)='saved');
+               raise exception 'missing rollback';
+              exception when no_data_found then null;end;
+              perform ensure(not exists(select from journal where ev=100+i));
+              perform ensure(not exists(select from visits where slot=i));
+              perform ensure(not exists(select from receipts where ticket=i and used));
+              perform ensure(punch(a,1,i,'in',0,1,2,i,100+i)='saved');
+              perform ensure(punch(a,1,i,'in',0,1,2,i,100+i)='receipt');
+              perform ensure(punch(a,1,i,'out',1,1,2,10+i,100+i)='duplicate');
+              perform ensure(punch(a,1,i,'out',1,1,2,10+i,200+i)='saved');
+              perform ensure(punch(a,1,i,'out',2,1,2,20+i,300+i)='order');
+           end loop;
+           perform ensure(plan('p1',1,1,'p1',0,80,1,41)='started');
+           insert into receipts(ticket,hotel,member,slot,earliest,deadline) values
+           (50,1,'p1',10,t-interval '1 minute',t),(51,1,'p1',10,t+interval '5 minutes',t+interval '10 minutes'),
+           (52,1,'p1',10,t-interval '1 minute',t+interval '10 minutes'),(53,1,'p1',10,t-interval '1 minute',t+interval '10 minutes');
+           perform ensure(punch('p1',1,10,'in',0,2,2,50,401)='time');
+           perform ensure(punch('p1',1,10,'in',0,2,2,51,401)='time');
+           perform ensure(punch('p1',1,10,'in',0,1,2,52,401)='assignment');
+           perform ensure((select count(*)=29 from journal));
+          end $$;
+          SQL
+          echo 'SUITE_PG nine_labels,independent_decisions,overlap,scope,versions,receipt,order,expiry,rollback PASS'
+          # Wait for a concurrent synthetic revocation to hold the row before sending the pending command.
+          psql -X -v ON_ERROR_STOP=1 -q >owner.log 2>&1 <<'SQL' &
+          begin;
+          update fixture.scenarios set punch_ok=false,rev=3 where actor='p1';
+          \! touch revoke_locked
+          select pg_sleep(2);
+          commit;
+          SQL
+          owner=$!
+          for i in $(seq 1 50); do [ -e revoke_locked ] && break; sleep .1; done
+          test -e revoke_locked
+          query(){ psql -X -qAt -v ON_ERROR_STOP=1 -c "set search_path=fixture,pg_catalog; $1"; }
+          test "$(query "select punch('p1',1,10,'in',0,2,2,52,401)")" = closed
+          wait "$owner"
+          test "$(query 'select count(*) from receipts where ticket=52 and used')" = 0
+          test "$(query 'select count(*) from journal')" = 29
+          echo 'SUITE_PG withdrawal_before_commit PASS'
+          query "update scenarios set punch_ok=true,rev=4 where actor='p1'"
+          query "select punch('p1',1,10,'in',0,2,4,52,401)" >a & a=$!
+          query "select punch('p1',1,10,'in',0,2,4,53,402)" >b & b=$!
+          wait "$a"; wait "$b"
+          test "$(sort a b|paste -sd,)" = conflict,saved
+          pg_ctl -w -m fast restart -l "$RUNNER_TEMP/pg.log" >/dev/null
+          test "$(query 'select count(*) from visits where rev=2 and entry_at<=exit_at')" = 9
+          test "$(query 'select count(*) from visits where rev=1 and slot=10')" = 1
+          test "$(query 'select count(*) from receipts where used')" = 19
+          test "$(query 'select count(*) from journal')" = 30
+          test "$(query 'select count(*) from journal j join receipts r on r.ticket=j.ticket and r.used and r.member=j.actor and r.slot=j.slot and j.stamp>=r.earliest and j.stamp<r.deadline')" = 19
+          echo 'SUITE_PG concurrency_restart roles=9 complete=9 entry_only=1 receipts=19 events=30 PASS'
+          
