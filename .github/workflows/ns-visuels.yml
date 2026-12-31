@@ -36,26 +36,37 @@ jobs:
         run: |
           set -eu
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          export ANDROID_USER_HOME="$HOME/.android"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           abi=x86_64
           if [ "$API" = 26 ]; then abi=x86; fi
           image="system-images;android-$API;google_apis;$abi"
           sdkmanager "emulator" "$image" >/dev/null
-          echo no | avdmanager create avd --name sample --package "$image" --force >/dev/null
+          echo no | avdmanager create avd --name sample --path "$ANDROID_AVD_HOME/sample.avd" --package "$image" --force
+          test -s "$ANDROID_AVD_HOME/sample.avd/config.ini"
+          if [ ! -s "$ANDROID_AVD_HOME/sample.ini" ]; then
+            printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-%s\n' "$ANDROID_AVD_HOME/sample.avd" "$API" > "$ANDROID_AVD_HOME/sample.ini"
+          fi
+          printf '\nhw.lcd.width=720\nhw.lcd.height=1280\nhw.lcd.density=320\nhw.keyboard=yes\n' >> "$ANDROID_AVD_HOME/sample.avd/config.ini"
+          emulator -list-avds | grep -Fx sample
           accel=on
           if ! test -w /dev/kvm; then accel=off; fi
           adb start-server
-          emulator -avd sample -accel "$accel" -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect -memory 2048 -cores 2 >/tmp/visual-emu.log 2>&1 &
+          emulator -avd sample -accel "$accel" -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect -memory 2048 -cores 2 -camera-back none -camera-front none >/tmp/visual-emu.log 2>&1 &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true' EXIT
-          for i in $(seq 1 160); do
+          for i in $(seq 1 100); do
             if ! kill -0 "$pid" 2>/dev/null; then grep -E 'ERROR|PANIC|FATAL' /tmp/visual-emu.log | head -5; exit 1; fi
-            if [ "$(timeout 6 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then break; fi
+            if [ $((i % 15)) = 0 ]; then echo "Waiting for Android: $i"; fi
+            if [ "$(timeout 3 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then break; fi
             sleep 3
           done
-          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+          if [ "$(timeout 5 adb shell getprop sys.boot_completed | tr -d '\r')" != 1 ]; then grep -E 'ERROR|PANIC|FATAL|accel|WARNING' /tmp/visual-emu.log | tail -10; exit 1; fi
           test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = "$API"
           adb shell input keyevent 82
           adb install -t build/outputs/apk/debug/*.apk
           adb install -t build/outputs/apk/androidTest/debug/*.apk
           adb shell am instrument -w qa.synthetic.services.visual.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/result
-          grep -F 'OK (4 tests)' /tmp/result
+          grep -F 'OK (6 tests)' /tmp/result
