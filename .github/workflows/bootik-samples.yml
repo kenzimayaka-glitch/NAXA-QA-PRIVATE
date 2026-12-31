@@ -34,8 +34,9 @@ jobs:
           PY
       - name: Prepare Android
         run: |
-          test -c /dev/kvm
-          sdkmanager --install "platforms;android-36" "build-tools;35.0.0" "emulator" "system-images;android-26;google_apis;x86_64" "system-images;android-35;google_apis;x86_64" > /tmp/sdk.out 2>&1 || { grep -E 'Failed|Error|Warning' /tmp/sdk.out | tail -4; exit 1; }
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          echo "Installing SDK tools and emulator images"
+          sdkmanager --install "platforms;android-36" "build-tools;35.0.0" "emulator" "system-images;android-26;google_apis;x86_64" "system-images;android-35;google_apis;x86_64" > /tmp/sdk.out 2>&1 || { tail -c 600 /tmp/sdk.out; exit 1; }
           dist=gradle-8.13-bin.zip
           curl --retry 2 -fsSL "https://services.gradle.org/distributions/$dist" -o /tmp/dist.zip
           echo "$(curl --retry 2 -fsSL https://services.gradle.org/distributions/$dist.sha256)  /tmp/dist.zip" | sha256sum --check
@@ -54,20 +55,23 @@ jobs:
         env:
           ANDROID_SERIAL: emulator-5554
         run: |
-          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
           failures=0
           for api in 26 35; do
             echo "BOOT $api"
             echo no | avdmanager create avd -f -n "sample$api" -k "system-images;android-$api;google_apis;x86_64" --device pixel_2 > /tmp/avd.log 2>&1 || { tail -3 /tmp/avd.log; exit 1; }
             cmd=("$ANDROID_HOME/emulator/emulator" -avd "sample$api" -port 5554 -memory 2048 -cores 2 -no-snapshot -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -camera-back none -camera-front none)
             adb start-server
-            if test -w /dev/kvm; then
+            if [[ ! -c /dev/kvm ]]; then
+              echo 'Software emulation'
+              "${cmd[@]}" -accel off >/tmp/sim.log 2>&1 &
+            elif test -w /dev/kvm; then
               "${cmd[@]}" >/tmp/sim.log 2>&1 &
             else
               sudo -n -u "$(id -un)" -g kvm env HOME="$HOME" ANDROID_HOME="$ANDROID_HOME" "${cmd[@]}" >/tmp/sim.log 2>&1 &
             fi
             pid=$!
-            for count in {1..115}; do
+            for count in {1..210}; do
               if ! kill -0 "$pid" 2>/dev/null; then grep -iE '^sudo:|ERROR|PANIC' /tmp/sim.log | tail -4; exit 1; fi
               if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then break; fi
               sleep 2
