@@ -1,0 +1,266 @@
+{
+ "source": "da134c4658acfe5bd792a6ad22cb82dc665d1059",
+ "components": {
+  "motion": {
+   "path": "apps/android/bootik/src/main/java/cm/naxa/bootik/BootikTradeMotion.kt",
+   "first": 1,
+   "last": 36,
+   "sha256": "27ea6eea5837cc6f6379c066a5179a99d9667506d5d5e29ea0824a964c980544",
+   "blob": "8d40e4914a02729c7f1884becde989a9db341750",
+   "file": "app/src/main/java/Selections.kt",
+   "line": 1
+  },
+  "selection": {
+   "path": "apps/android/bootik/src/main/java/cm/naxa/bootik/BootikTradeMotion.kt",
+   "first": 51,
+   "last": 57,
+   "sha256": "3fce651d6ef41781f088a1ff4998aeac9f2c9baf77be267a346aefd8e11de1c9",
+   "blob": "8d40e4914a02729c7f1884becde989a9db341750",
+   "file": "app/src/main/java/Selections.kt",
+   "line": 37
+  },
+  "fleetBtn": {
+   "path": "apps/android/bootik/src/main/java/cm/naxa/bootik/BootikFleetPanel.kt",
+   "first": 173,
+   "last": 174,
+   "sha256": "6e80d1765c2a797a691f15de563d024fbf8dfc6efdb1587d52904c57fd9c3a8c",
+   "blob": "0c877eebbe9454dd1910c64f64b4d6d41c413830",
+   "file": "app/src/main/java/Prompt.kt",
+   "line": 40
+  },
+  "fleetDialog": {
+   "path": "apps/android/bootik/src/main/java/cm/naxa/bootik/BootikFleetPanel.kt",
+   "first": 232,
+   "last": 236,
+   "sha256": "9dc272e0d6ebe46d6ac87a645bd4682be67f275f083639f4caad68992bb63812",
+   "blob": "0c877eebbe9454dd1910c64f64b4d6d41c413830",
+   "file": "app/src/main/java/Prompt.kt",
+   "line": 42
+  },
+  "gas": {
+   "path": "apps/android/bootik/src/main/java/cm/naxa/bootik/BootikGasPanel.kt",
+   "first": 318,
+   "last": 324,
+   "sha256": "1fd00256660532ed70e34fbe961bb79c36588e3dac5e57d58d586642dcb1f01e",
+   "blob": "88697c77dc009b83a1b7d52661b604ec2ca23cba",
+   "file": "app/src/main/java/Prompt.kt",
+   "line": 54
+  },
+  "showcaseData": {
+   "path": "apps/android/bootik/src/main/java/cm/naxa/bootik/BootikShowcasePanel.kt",
+   "first": 95,
+   "last": 97,
+   "sha256": "d3c58ec71af430e33d5f1399836873f1303c8055601a82fdb1e5344e8aff18fb",
+   "blob": "2be79b364545731288eefce0be819a638d871cd3",
+   "file": "app/src/main/java/Prompt.kt",
+   "line": 62
+  },
+  "showcaseValid": {
+   "path": "apps/android/bootik/src/main/java/cm/naxa/bootik/BootikShowcasePanel.kt",
+   "first": 118,
+   "last": 121,
+   "sha256": "aa29005ce0ba22fe0cfb8b2d7c1a53032d31445ed2063cf7d3656c4b7e69b8cc",
+   "blob": "2be79b364545731288eefce0be819a638d871cd3",
+   "file": "app/src/main/java/Prompt.kt",
+   "line": 66
+  },
+  "showcase": {
+   "path": "apps/android/bootik/src/main/java/cm/naxa/bootik/BootikShowcasePanel.kt",
+   "first": 335,
+   "last": 356,
+   "sha256": "54198a991db1c742b615d834e8110fa3c034f4bfc7a1046cb11a83af75495acd",
+   "blob": "2be79b364545731288eefce0be819a638d871cd3",
+   "file": "app/src/main/java/Prompt.kt",
+   "line": 78
+  },
+  "qrAction": {
+   "path": "apps/android/bootik/src/main/java/cm/naxa/bootik/BootikRetentionPanel.kt",
+   "first": 131,
+   "last": 133,
+   "sha256": "8bdf37800bdc4959fd77b8b39892272dae7aba42e7f0815bf9abf609f78a019b",
+   "blob": "abd9774c1be74358ba5938cb67188f1ac40ffdc1",
+   "file": "app/src/main/java/Prompt.kt",
+   "line": 104
+  },
+  "qrPrompt": {
+   "path": "apps/android/bootik/src/main/java/cm/naxa/bootik/BootikRetentionPanel.kt",
+   "first": 222,
+   "last": 222,
+   "sha256": "f870568c2a6c07e8894045581832ab5409eb6963b872b812bc28f8e7cb6f6571",
+   "blob": "abd9774c1be74358ba5938cb67188f1ac40ffdc1",
+   "file": "app/src/main/java/Prompt.kt",
+   "line": 107
+  },
+  "qrDialog": {
+   "path": "apps/android/bootik/src/main/java/cm/naxa/bootik/BootikRetentionPanel.kt",
+   "first": 321,
+   "last": 323,
+   "sha256": "de93d7b9c85c97654113077c8c61c0fef84590aa2c28747ce1d596d467b4cb81",
+   "blob": "abd9774c1be74358ba5938cb67188f1ac40ffdc1",
+   "file": "app/src/main/java/Prompt.kt",
+   "line": 108
+  },
+  "partnerChoice": {
+   "path": "apps/android/bootik/src/main/java/cm/naxa/bootik/BootikNetworkTrade.kt",
+   "first": 50,
+   "last": 63,
+   "sha256": "33a9f4986f594bbe6b4d7e0a3259aa1c7e72340b61b1226d4f6c94978c312289",
+   "blob": "c457de92f12c564530aebc2b2b274eb11ce96b14",
+   "file": "app/src/main/java/Prompt.kt",
+   "line": 112
+  },
+  "partners": {
+   "path": "apps/android/bootik/src/main/java/cm/naxa/bootik/BootikNetworkTrade.kt",
+   "first": 316,
+   "last": 323,
+   "sha256": "a3f8a875faa9a80d0ea5f13d98d9ea785bcf4a12708baedc174f88a00858df83",
+   "blob": "c457de92f12c564530aebc2b2b274eb11ce96b14",
+   "file": "app/src/main/java/Prompt.kt",
+   "line": 145
+  },
+  "offers": {
+   "path": "apps/android/bootik/src/main/java/cm/naxa/bootik/BootikNetworkTrade.kt",
+   "first": 327,
+   "last": 334,
+   "sha256": "14e6036c67713848ef08fd8af8cebc225858aeeba464b6e8d8114b425375dfd9",
+   "blob": "c457de92f12c564530aebc2b2b274eb11ce96b14",
+   "file": "app/src/main/java/Prompt.kt",
+   "line": 153
+  },
+  "balances": {
+   "path": "apps/android/bootik/src/main/java/cm/naxa/bootik/BootikNetworkTrade.kt",
+   "first": 340,
+   "last": 347,
+   "sha256": "c491f98bc3f32db469162686d73fc98ee7e3951e06a35b68c1bc1f0066a11773",
+   "blob": "c457de92f12c564530aebc2b2b274eb11ce96b14",
+   "file": "app/src/main/java/Prompt.kt",
+   "line": 162
+  },
+  "withdraw": {
+   "path": "apps/android/bootik/src/main/java/cm/naxa/bootik/BootikNetworkTrade.kt",
+   "first": 392,
+   "last": 394,
+   "sha256": "f42e46816bc2f7629148b57c945098d4fb5ab465ac68fee309bf1451f50ea1a2",
+   "blob": "c457de92f12c564530aebc2b2b274eb11ce96b14",
+   "file": "app/src/main/java/Prompt.kt",
+   "line": 172
+  },
+  "switching": {
+   "path": "apps/android/bootik/src/main/java/cm/naxa/bootik/BootikNetworkTrade.kt",
+   "first": 434,
+   "last": 446,
+   "sha256": "0309e8d69d639442add8121c9a7a2080d15dfe8977b21e1786fa62a97687d604",
+   "blob": "c457de92f12c564530aebc2b2b274eb11ce96b14",
+   "file": "app/src/main/java/Prompt.kt",
+   "line": 175
+  },
+  "receipt": {
+   "path": "apps/android/bootik/src/main/java/cm/naxa/bootik/BootikDsfPanel.kt",
+   "first": 188,
+   "last": 200,
+   "sha256": "5112cbbea6490274ae6f4768e7fc45e397044e609ad972e29bcfe599b04c4289",
+   "blob": "da7dae9df1ca2ca2e96b6157df91e9c4e318f551",
+   "file": "app/src/main/java/Prompt.kt",
+   "line": 199
+  },
+  "signature": {
+   "path": "apps/android/bootik/src/main/java/cm/naxa/bootik/BootikLogisticsPanel.kt",
+   "first": 247,
+   "last": 265,
+   "sha256": "6b036638fae25c4054e005329c88bd31a297faabd230efdc15aa666d0870325d",
+   "blob": "3f701a5114b96f26c94ce276a750c9a134318bb5",
+   "file": "app/src/main/java/Prompt.kt",
+   "line": 222
+  },
+  "unsigned": {
+   "path": "apps/android/bootik/src/main/java/cm/naxa/bootik/BootikLogisticsPanel.kt",
+   "first": 287,
+   "last": 287,
+   "sha256": "0035da43c3ee95beede31ef0978c923bb7859fd25f0018a088b756a6edf9268c",
+   "blob": "3f701a5114b96f26c94ce276a750c9a134318bb5",
+   "file": "app/src/main/java/Prompt.kt",
+   "line": 241
+  },
+  "signBtn": {
+   "path": "apps/android/bootik/src/main/java/cm/naxa/bootik/BootikLogisticsPanel.kt",
+   "first": 289,
+   "last": 291,
+   "sha256": "72883692c410880623a4b3e42a70784a7613aabd45a3249ff3cf8986c62f2116",
+   "blob": "3f701a5114b96f26c94ce276a750c9a134318bb5",
+   "file": "app/src/main/java/Prompt.kt",
+   "line": 242
+  },
+  "endPreview": {
+   "path": "apps/android/bootik/src/main/java/cm/naxa/bootik/BootikLogisticsPanel.kt",
+   "first": 308,
+   "last": 310,
+   "sha256": "2e7f077a87a246f34b83ad6b940570c28be6b7439668e3dc526051d1de7fa2b6",
+   "blob": "3f701a5114b96f26c94ce276a750c9a134318bb5",
+   "file": "app/src/main/java/Prompt.kt",
+   "line": 245
+  },
+  "stockRow": {
+   "path": "apps/android/bootik/src/main/java/cm/naxa/bootik/BootikSalesPanel.kt",
+   "first": 142,
+   "last": 160,
+   "sha256": "7c3b8a1116ae05f7af84b5fd616a8613bb24fe62897d1e4d4252ecabde3dc07e",
+   "blob": "de3e7c1c7de6662f16618718cca1f28982da24be",
+   "file": "app/src/main/java/Prompt.kt",
+   "line": 260
+  },
+  "discard": {
+   "path": "apps/android/bootik/src/main/java/cm/naxa/bootik/BootikFieldDraft.kt",
+   "first": 163,
+   "last": 167,
+   "sha256": "fc111772fd955dda91f8d9d9f1e16437bded96706df0eaed4a132dd1d582b002",
+   "blob": "2760f0aca6051c0d89e29e2d570285da5672e476",
+   "file": "app/src/main/java/Prompt.kt",
+   "line": 285
+  },
+  "fields": {
+   "path": "apps/android/bootik/src/main/java/cm/naxa/bootik/BootikFinancePanel.kt",
+   "first": 100,
+   "last": 108,
+   "sha256": "bb569b1c28978f3e4bfcfe5f5db9748dc42c7b6b3033e41e340135eb942e90fb",
+   "blob": "25bf241b2565e7eaf92a930f85c3e8b590f564d2",
+   "file": "app/src/main/java/Prompt.kt",
+   "line": 298
+  },
+  "pickers": {
+   "path": "apps/android/bootik/src/main/java/cm/naxa/bootik/BootikFinancePanel.kt",
+   "first": 118,
+   "last": 167,
+   "sha256": "7d0103b533b6e8fd4028df1804a97cd45957ac17da7c3fdb194206690e2b9d77",
+   "blob": "25bf241b2565e7eaf92a930f85c3e8b590f564d2",
+   "file": "app/src/main/java/Prompt.kt",
+   "line": 307
+  },
+  "offerPicker": {
+   "path": "apps/android/bootik/src/main/java/cm/naxa/bootik/BootikContractPanel.kt",
+   "first": 196,
+   "last": 202,
+   "sha256": "f190fd4cc85051cb4ec3dd6fa971a3f5a218353b6df7bed22b48939d3772d14e",
+   "blob": "540e9e835321edb1cd3c568ee0174799ad3fe1bf",
+   "file": "app/src/main/java/Prompt.kt",
+   "line": 366
+  },
+  "stockPicker": {
+   "path": "apps/android/bootik/src/main/java/cm/naxa/bootik/BootikContractPanel.kt",
+   "first": 204,
+   "last": 216,
+   "sha256": "b8113a4ec0541ebc8fee359373db9f01db6aada1922b40ecaf7cee843b2b0dd3",
+   "blob": "540e9e835321edb1cd3c568ee0174799ad3fe1bf",
+   "file": "app/src/main/java/Prompt.kt",
+   "line": 374
+  },
+  "consent": {
+   "path": "apps/android/bootik/src/main/java/cm/naxa/bootik/BootikContractPanel.kt",
+   "first": 221,
+   "last": 243,
+   "sha256": "7afcafc8b2e830f9e97dfbfc10e48fc54515a5a0ee4b494e1e093fe0c2a3d0f6",
+   "blob": "540e9e835321edb1cd3c568ee0174799ad3fe1bf",
+   "file": "app/src/main/java/Prompt.kt",
+   "line": 388
+  }
+ }
+}

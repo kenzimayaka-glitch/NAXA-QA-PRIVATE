@@ -1,8 +1,8 @@
-name: BootiK public UI components
+name: BootiK public UI dialogue excerpts
 on:
   push:
     branches: ['qa/bootik-ui-samples-da134c46']
-    paths: ['.github/workflows/bootik-samples.yml', 'sample/**']
+    paths: ['.github/workflows/bootik-samples.yml', 'dialogs/**']
 permissions:
   contents: read
 jobs:
@@ -13,7 +13,7 @@ jobs:
     defaults:
       run:
         shell: bash
-        working-directory: sample
+        working-directory: dialogs
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -84,16 +84,17 @@ jobs:
             sha256sum --check /tmp/binaries.sha256
             adb install -t /tmp/ui.apk
             adb install -t /tmp/spec.apk
-            for case in installedName entryThenSolo boundaries; do
+            cases=(gas reduced receipt discard issue partner contracts showcase)
+            if [[ "$api" == 26 ]]; then cases+=(fleet loyalty); fi
+            for case in "${cases[@]}"; do
               adb shell pm clear cm.naxa.bootik | grep Success
-              if timeout 100s adb shell am instrument -w -e class "cm.naxa.bootik.OverlayJourney18Test#$case" cm.naxa.bootik.test/androidx.test.runner.AndroidJUnitRunner > /tmp/result 2>&1 && grep -q '^OK (1 test)' /tmp/result; then
+              if timeout 100s adb shell am instrument -w -e class "cm.naxa.bootik.ModalSamples#$case" cm.naxa.bootik.test/androidx.test.runner.AndroidJUnitRunner > /tmp/result 2>&1 && grep -q '^OK (1 test)' /tmp/result; then
                 echo "RESULT $api $case PASS"
               else
                 failures=$((failures+1))
                 echo "RESULT $api $case FAILED"
-                grep -E 'OverlayJourney18Test.kt:|Exception|AssertionError|Process crashed|INSTRUMENTATION_FAILED|Expected|actual' /tmp/result | head -8 | cut -c1-180 || true
+                grep -E 'ModalSamples.kt:|Exception|AssertionError|Process crashed|INSTRUMENTATION_FAILED|Expected|actual' /tmp/result | head -8 | cut -c1-180 || true
               fi
-              if [[ "$case" == installedName ]]; then adb logcat -d -s Refonte17:I | grep 'TARGET label' || true; fi
             done
             adb emu kill >/dev/null || true
             wait "$pid" || true
