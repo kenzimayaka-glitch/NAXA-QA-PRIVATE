@@ -11,6 +11,7 @@ sdkmanager 'platforms;android-36' 'build-tools;35.0.0' 'emulator' "$img" >"$tmp/
 avdmanager create avd --name band35 --device pixel_2 --package "$img" --path "$ANDROID_AVD_HOME/band35.avd" --force </dev/null >"$tmp/avd.log" 2>&1 || { echo AVD_UNAVAILABLE; exit 1; }
 accel=off
 if [[ -r /dev/kvm && -w /dev/kvm ]] && emulator -accel-check >/dev/null 2>&1; then accel=on; fi
+if [[ "$accel" == off ]]; then export ANDROID_I_WANT_MY_TCG=yes; fi
 echo "AVD API35 accel=$accel"
 adb start-server >/dev/null 2>&1
 export ANDROID_SERIAL=emulator-5554
@@ -27,14 +28,16 @@ unzip -q "$tmp/gradle.zip" -d "$tmp"
   exit 1
 }
 grep -E '^(MATCH |BUILD SUCCESSFUL)' "$tmp/compile.log"
-for i in $(seq 1 110); do
+for i in $(seq 1 148); do
   if ! kill -0 "$epid" 2>/dev/null; then grep -E 'PANIC|ERROR|FATAL' "$tmp/emulator.log" | tail -5; exit 1; fi
-  if [[ "$(timeout 6 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then break; fi
+  if [[ "$(timeout 6 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == 1 ]]; then break; fi
   sleep 4
 done
 test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 || { echo NO_BOOT; exit 1; }
 test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = 35
 adb shell input keyevent 82
+adb shell wm dismiss-keyguard
+sleep 8
 adb shell wm density 320
 adb shell wm size 720x1560
 adb shell wm density
@@ -55,7 +58,7 @@ for method in "$@";do
  adb shell settings put system font_scale "$zoom"
  sleep 2
  adb logcat -c
- timeout 145 adb shell am instrument -w -r -e class "qa.choices.BandTest#$method" qa.choices.test/androidx.test.runner.AndroidJUnitRunner >"$tmp/result" 2>&1 || fail=1
+ timeout 200 adb shell am instrument -w -r -e class "qa.choices.BandTest#$method" qa.choices.test/androidx.test.runner.AndroidJUnitRunner >"$tmp/result" 2>&1 || fail=1
  adb logcat -d -v raw -s 'BandProof:I' >"$tmp/proof"
  grep -E "^$code [a-zA-Z0-9= ._-]+$" "$tmp/proof" || true
  if grep -qE 'OK \(1 test\)' "$tmp/result" && grep -qx "$code PASS callbacks=2 return=1" "$tmp/proof";then
