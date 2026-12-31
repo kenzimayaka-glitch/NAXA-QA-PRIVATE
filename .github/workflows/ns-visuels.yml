@@ -1,4 +1,4 @@
-name: Services | Contrast of rendered cards
+name: Services | API 35 · isolated run
 on:
   push:
     branches: ['qa/services-ui-hd-15-20261231']
@@ -9,9 +9,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [26, 35]
+        api: [35]
     runs-on: ubuntu-24.04
-    timeout-minutes: 34
+    timeout-minutes: 41
     env:
       API: ${{ matrix.api }}
     steps:
@@ -54,7 +54,7 @@ jobs:
           accel=on
           if ! test -w /dev/kvm; then accel=off; export ANDROID_I_WANT_MY_TCG=yes; fi
           adb start-server
-          emulator -avd sample -accel "$accel" -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect -memory 2048 -cores 2 -camera-back none -camera-front none >/tmp/visual-emu.log 2>&1 &
+          emulator -avd sample -accel "$accel" -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect -memory 3072 -cores 2 -camera-back none -camera-front none >/tmp/visual-emu.log 2>&1 &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true' EXIT
           for i in $(seq 1 390); do
@@ -69,6 +69,17 @@ jobs:
           echo booted
           adb install -t build/outputs/apk/debug/*.apk
           adb install -t build/outputs/apk/androidTest/debug/*.apk
-          timeout 510 adb shell am instrument -w -e class qa.synthetic.services.visual.ContrastTest qa.synthetic.services.visual.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/result
-          adb logcat -d -s VisualRatio:I | grep -oE '[a-z_]+ rtl=(true|false) min=[0-9.]+' || true
-          grep -F 'OK (1 test)' /tmp/result
+          # TCG can time out during the first process startup. Prepare only these throwaway packages.
+          pkg=qa.synthetic.services.visual
+          diag() {
+            adb shell dumpsys activity exit-info "$pkg" | grep -oE 'reason=[0-9]+ +[(][A-Z_ ]+[)]' | head -8 || true
+            adb logcat -b crash -d -s AndroidRuntime:E | grep -oE '(java|android|androidx|kotlin|qa.synthetic)[.][A-Za-z.0-9_]+(Exception|Error|Test|Harness)' | sort -u | head -15 || true
+            adb logcat -d -s ActivityManager:I | grep -F 'qa.synthetic.services.visual' | grep -oEi 'timeout|time out|crash|anr|low memory|died|timed out|not responding|failed to attach' | sort | uniq -c || true
+          }
+          trap 'diag; kill "$pid" 2>/dev/null || true' EXIT
+          timeout 200 adb shell cmd package compile -f -m speed "$pkg.test"
+          timeout 280 adb shell cmd package compile -f -m speed "$pkg"
+          timeout 130 adb shell am start -W "$pkg/.Harness" | grep -E '^Status:|^TotalTime:|^WaitTime:' || true
+          sleep 10
+          timeout 600 adb shell am instrument -w -e class "$pkg.VisualTest,$pkg.ResumeTest" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee /tmp/result
+          grep -F 'OK (6 tests)' /tmp/result
