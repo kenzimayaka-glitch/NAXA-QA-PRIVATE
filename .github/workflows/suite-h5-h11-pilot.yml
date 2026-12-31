@@ -1,0 +1,146 @@
+name: SUITE hypothetical linen and calendar trials
+on:
+  push:
+    branches: [qa/suite-h9-port-20261231]
+    paths: ['.github/workflows/suite-h5-h11-pilot.yml']
+permissions: {}
+jobs:
+  H5:
+    if: github.repository == 'kenzimayaka-glitch/NAXA-QA-PRIVATE' && github.event.repository.private == false && github.ref == 'refs/heads/qa/suite-h9-port-20261231'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Synthetic proposal H5 only
+        shell: bash
+        run: |
+          set -eu
+          cd "$RUNNER_TEMP"
+          python3 -I - <<'PY'
+          assert __debug__
+          # Independent, hypothetical stocking policy. No inventory is connected.
+          from datetime import date
+          from itertools import product
+          day=date(2030,1,3)
+          base=dict(site='A',item='T',rev=5)
+          policy=dict(**base,start=date(2030,1,1),end=date(2030,1,4),fitted=True,cycle=1,rooms=[(6,2),(4,2)])
+          def study(board,rules):
+              if not rules or not rules['fitted'] or rules['cycle']!=1 or not rules['start']<=day<rules['end']:
+                  return None
+              if any(rules[k]!=board[k] for k in base):
+                  return None
+              if not rules['rooms'] or any(type(n)!=int or n<1 for row in rules['rooms'] for n in row):
+                  return None
+              d=sum(n*t for n,t in rules['rooms'])
+              usable=board['clean']+board['dirty']+board['wash']
+              return max(3*d-usable,0),max(2*d-board['clean'],0)
+          start=dict(**base,clean=35,dirty=10,wash=12,worn=1,lost=4)
+          assert study(start,policy)==(3,5)
+          assert study(dict(start,clean=40,wash=7),policy)==(3,0)
+          assert study(dict(start,clean=38),policy)==(0,2)
+          assert study(dict(start,clean=40,dirty=10,wash=10),policy)==(0,0)
+          assert study(dict(start,clean=40,dirty=4,wash=8,lost=9),policy)==(8,0)
+          assert study(start,dict(policy,rooms=[(6,2),(4,4)]))==(27,21)
+          print("SUITE_H5 proposal scenarios=6 washing_does_not_increase_stock=true PASS")
+          for change in (dict(site='B'),dict(item='U'),dict(rev=4),dict(start=date(2031,1,1)),dict(end=day),
+                         dict(fitted=False),dict(cycle=2),dict(rooms=[]),dict(rooms=[(6,0)])):
+              assert study(start,dict(policy,**change)) is None
+          assert study(start,None) is None
+          print("SUITE_H5 insufficient_basis=10 no_recommendation PASS")
+          # Check conservation across the complete wash cycle, excluding terminal stock.
+          n=0
+          for clean,dirty,wash in product([0,19,20,39,40,60], [1,3,20], [1,7,20]):
+              b=dict(start,clean=clean,dirty=dirty,wash=wash)
+              x,y=study(b,policy)
+              assert study(dict(b,dirty=dirty-1,wash=wash+1),policy)==(x,y)
+              assert study(dict(b,clean=clean+1,wash=wash-1),policy)==(x,max(y-1,0))
+              assert study(dict(b,lost=0,worn=0),policy)==(x,y)
+              n+=1
+          assert n==54
+          print("SUITE_H5 inventory_states=54 invariants_per_state=3 PASS")
+          PY
+  H11:
+    if: github.repository == 'kenzimayaka-glitch/NAXA-QA-PRIVATE' && github.event.repository.private == false && github.ref == 'refs/heads/qa/suite-h9-port-20261231'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Synthetic proposal H11 only
+        shell: bash
+        run: |
+          set -eu
+          cd "$RUNNER_TEMP"
+          python3 -I - <<'PY'
+          assert __debug__
+          # Relay model with fictional calendars and blocks only, never a provider connection.
+          import sqlite3
+          from datetime import datetime, timedelta
+          from zoneinfo import ZoneInfo
+          from tempfile import TemporaryDirectory
+          from pathlib import Path
+          from contextlib import closing
+          start=datetime(2030,1,3,23,30,tzinfo=ZoneInfo("Africa/Douala"))
+          ticks=[start+timedelta(minutes=m) for m in range(0,1440,60)]
+          assert len(ticks)==24 and ticks[1].day==4
+          assert [(start+timedelta(minutes=m)-start)>=timedelta(hours=2) for m in (119,120,121)]==[False,True,True]
+          print("SUITE_H11 proposal ticks=24 stale_at_120=true local_midnight=true PASS")
+          with TemporaryDirectory() as d:
+              db=Path(d)/'fiction.db'
+              with closing(sqlite3.connect(db)) as c:
+                  c.executescript("""
+                  CREATE TABLE links(site,room,source,feed,active,PRIMARY KEY(site,room,source),UNIQUE(source,feed));
+                  CREATE TABLE spans(site,room,source,uid,seq,arrival,departure,PRIMARY KEY(site,room,source,uid));
+                  INSERT INTO links VALUES('A',1,'X','F1',1),('B',1,'X','F2',1),('A',1,'Y','F3',1);
+                  INSERT INTO spans VALUES('A',1,'local','opaque0',0,'2030-01-05','2030-01-07');
+                  """)
+                  for row in [('B',2,'X','F1',1),('A',1,'X','F4',1)]:
+                      try:
+                          with c: c.execute("INSERT INTO links VALUES(?,?,?,?,?)",row)
+                      except sqlite3.IntegrityError: pass
+                      else: raise AssertionError("ambiguous mapping")
+                  def apply(feed,events):
+                      try:
+                          with c:
+                              c.execute('BEGIN IMMEDIATE')
+                              key=c.execute('SELECT site,room,source FROM links WHERE feed=? AND active=1',(feed,)).fetchone()
+                              if not key: return "suspended"
+                              for uid,seq,a,b,state in events:
+                                  prior=c.execute('SELECT seq,arrival,departure FROM spans WHERE site=? AND room=? AND source=? AND uid=?',(*key,uid)).fetchone()
+                                  if prior and seq<prior[0]: continue
+                                  if state!="active" or b<=a: raise ValueError("review")
+                                  if prior and seq==prior[0]:
+                                      if (a,b)!=prior[1:]: raise ValueError("review")
+                                      continue
+                                  clash=c.execute('SELECT 1 FROM spans WHERE site=? AND room=? AND NOT(source=? AND uid=?) AND arrival<? AND departure>?',(*key,uid,b,a)).fetchone()
+                                  if clash: raise ValueError("conflict")
+                                  c.execute('INSERT OR REPLACE INTO spans VALUES(?,?,?,?,?,?,?)',(*key,uid,seq,a,b))
+                          return "ok"
+                      except ValueError as e: return str(e)
+                  def event(uid,seq,a,b,state='active'):
+                      return uid,seq,'2030-01-%02d'%a,'2030-01-%02d'%b,state
+                  def snapshot():
+                      return c.execute('SELECT * FROM spans ORDER BY site,source,uid').fetchall()
+                  e=event('duplicate',1,3,5)
+                  assert apply("F1",[e])=="ok"
+                  assert apply("F2",[event("duplicate",1,5,7)])=="ok"
+                  assert apply("F3",[event("duplicate",1,7,9)])=="ok"
+                  frozen=snapshot()
+                  assert len(frozen)==4
+                  assert apply("F1",[event("b",1,10,12),event("c",1,6,8)])=="conflict"
+                  assert snapshot()==frozen
+                  assert apply("F1",[event("duplicate",2,4,6)])=="conflict"
+                  assert apply("F1",[event("duplicate",1,4,5)])=="review"
+                  assert apply("F1",[event("duplicate",2,3,5,"cancelled")])=="review"
+                  for batch in ([],[e],[event("duplicate",0,2,3)]):
+                      assert apply("F1",batch)=="ok"
+                  assert snapshot()==frozen
+                  assert apply("F1",[event("duplicate",2,2,5)])=="ok"
+                  final=snapshot()
+                  assert len(final)==4 and sum(a!=b for a,b in zip(final,frozen))==1
+                  with c: c.execute("UPDATE links SET active=0 WHERE feed='F1'")
+                  assert apply("F1",[event('q',1,13,14)])=="suspended"
+                  print("SUITE_H11 mapping_rejected=2 isolated_feeds=3 overlap_rollback sequence review preservation PASS")
+              with closing(sqlite3.connect(db)) as c:
+                  assert snapshot()==final and apply('F1',[])=='suspended'
+                  out=c.execute("SELECT uid,arrival,departure FROM spans WHERE site='A' AND room=1 AND source='local'").fetchall()
+                  assert out==[('opaque0','2030-01-05','2030-01-07')]
+                  print("SUITE_H11 reopened spans=4 local_projection=1 no_reexport suspended_feed PASS")
+          PY
