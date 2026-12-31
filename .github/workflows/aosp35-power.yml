@@ -1,0 +1,186 @@
+name: AOSP 35 cold boot and wake
+'on':
+  push:
+    branches: ['qa/aosp35-power-8e0e8197']
+    paths: ['.github/workflows/aosp35-power.yml']
+permissions: {}
+concurrency:
+  group: aosp35-power-8e0e8197
+  cancel-in-progress: false
+jobs:
+  observe:
+    if: >-
+      github.repository == 'kenzimayaka-glitch/NAXA-QA-PRIVATE' &&
+      github.event.repository.private == false &&
+      github.actor == 'kenzimayaka-glitch' &&
+      github.event.before == '8e0e81978d95f57cf4cf77cf38dfec33714755d0' &&
+      github.run_attempt == 1
+    runs-on: ubuntu-26.04
+    timeout-minutes: 55
+    steps:
+      - name: Prepare a fresh stock emulator and observe inside a network namespace
+        shell: bash
+        env:
+          HOST_TYPE: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$HOST_TYPE" = github-hosted && "$RUNNER_ARCH" = X64 && $EUID -gt 0 ]]
+          cpu=$(nproc)
+          free=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)
+          disk=$(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}')
+          echo "HOST cpu=$cpu mem_kib=$free disk_kib=$disk"
+          ((cpu >= 2 && free >= 6291456 && disk >= 8388608))
+          command -v bwrap
+          [[ ! -u "$(command -v bwrap)" ]]
+          dir="$RUNNER_TEMP/aosp35power"
+          mkdir "$dir"
+          cd "$dir"
+          sandbox=(bwrap --die-with-parent --unshare-net --ro-bind / / --proc /proc --dev /dev --tmpfs /tmp --tmpfs /dev/shm --bind "$dir" "$dir" --chdir "$dir")
+          "${sandbox[@]}" /bin/bash -ec '[[ $EUID -gt 0 && $(ip -o link show | wc -l) -eq 1 && -z $(ip route) && -z $(ip -6 route show default) ]]'
+          echo NET_CHECK_OK
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image='system-images;android-35;default;x86_64'
+          imgdir=system-images/android-35/default/x86_64
+          missing=()
+          [[ -f "$ANDROID_HOME/$imgdir/system.img" ]] || missing+=("$image")
+          [[ -x "$ANDROID_HOME/emulator/emulator" ]] || missing+=(emulator)
+          [[ -x "$ANDROID_HOME/platform-tools/adb" ]] || missing+=(platform-tools)
+          if (( ${#missing[@]} )); then
+            timeout -k 10 540 "$tools/sdkmanager" --sdk_root="$ANDROID_HOME" "${missing[@]}" </dev/null >sdk.log 2>&1
+          fi
+          for component in "$imgdir" emulator platform-tools; do
+            echo "$component"
+            grep -E '^Pkg.Revision[ =]+[0-9.]+[[:space:]]*$' "$ANDROID_HOME/$component/source.properties"
+          done
+          export HOME="$dir" ANDROID_USER_HOME="$dir/.android" ANDROID_AVD_HOME="$dir/avds"
+          mkdir .android avds
+          timeout 90 "$tools/avdmanager" create avd -n power35 -k "$image" -p "$dir/avds/power35.avd" <<<no >avd.log 2>&1
+          echo AVD_CREATED
+          env -i PATH="$PATH" ANDROID_HOME="$ANDROID_HOME" ANDROID_SDK_ROOT="$ANDROID_HOME" HOME="$dir" \
+            ANDROID_USER_HOME="$ANDROID_USER_HOME" ANDROID_AVD_HOME="$ANDROID_AVD_HOME" ANDROID_I_WANT_MY_TCG=yes \
+            LC_ALL=C timeout -k 20 42m "${sandbox[@]}" python3 -I -u - <<'PY'
+          import os, re, subprocess as sp, time
+          from pathlib import Path
+          sdk = Path(os.environ["ANDROID_HOME"])
+          adb = str(sdk / "platform-tools/adb")
+          target = [adb, "-s", "emulator-5554"]
+          clock = time.monotonic
+
+          def require(ok, reason):
+              if not ok:
+                  raise SystemExit("STOP " + reason)
+
+          def isolated():
+              ip = lambda *args: sp.check_output(["ip", *args], text=True).strip()
+              links = ip("-o", "link")
+              require(os.geteuid() != 0 and links.count("\n") == 0 and "lo:" in links and
+                      re.search(r"[<,]UP[,>]", links) and not ip("route") and
+                      not ip("-6", "route", "show", "default"), "isolation")
+
+          isolated()
+          sp.run([adb, "start-server"], check=True, capture_output=True, timeout=30)
+          origin = clock()
+          def mark(label):
+              print(f"BENCH t={clock()-origin:.3f} {label}")
+
+          mark("EMU_START")
+          emu = sp.Popen([str(sdk / "emulator/emulator"), "-avd", "power35", "-accel", "off",
+                          "-cores", "1", "-memory", "3072", "-port", "5554", "-gpu", "swiftshader_indirect",
+                          "-camera-front", "none", "-camera-back", "none", "-no-snapshot", "-no-window",
+                          "-noaudio", "-no-boot-anim"], stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+
+          def timed(tag, args, timeout=300):
+              require(emu.poll() is None, "emulator exited")
+              mark("BEGIN " + tag)
+              start = clock()
+              try:
+                  result = sp.run(target + args, timeout=timeout, capture_output=True, text=True, errors="replace")
+              except sp.TimeoutExpired:
+                  mark(f"END {tag} timeout=1 elapsed={clock()-start:.3f}")
+                  raise SystemExit(124)
+              rc = result.returncode
+              mark(f"END {tag} rc={rc} elapsed={clock()-start:.3f}")
+              if rc:
+                  raise SystemExit(rc)
+              require(not re.search(r"(?im)^\s*(?:permission denial|permission denied|securityexception|java.lang.SecurityException|error:|exception occurred|dump timeout|can't find service)", result.stdout + "\n" + result.stderr), tag + "_denied_or_error")
+              return result.stdout.strip()
+
+          def shell(tag, command):
+              return timed(tag, ["shell"] + command.split())
+
+          def screen(phase):
+              power = shell(phase + "_POWER", "dumpsys power")
+              state = re.search(r"\bmWakefulness=(Awake|Asleep|Dozing|Dreaming)\b", power)
+              display = shell(phase + "_DISPLAY", "dumpsys display")
+              panel = re.search(r"\bmScreenState=(ON|OFF|DOZE|DOZE_SUSPEND|ON_SUSPEND)\b", display)
+              if not panel:
+                  panel = re.search(r"Display Power: state=(ON|OFF|DOZE|DOZE_SUSPEND|ON_SUSPEND)\b", power)
+              mark(f"{phase} wake={state[1] if state else 'UNKNOWN'} panel={panel[1] if panel else 'UNKNOWN'}")
+              require(state and panel, phase + "_unreadable")
+              return state[1], panel[1]
+
+          def check_lock(phase):
+              trust = shell(phase + "_TRUST", "dumpsys trust")
+              locked = re.findall(r"\bdeviceLocked=(0|1|true|false)\b", trust)
+              require(locked and all(x in ("0","false") for x in locked), phase + "_locked_or_unknown")
+              mark(phase + "_UNLOCKED")
+
+          try:
+              for _ in range(280):
+                  require(emu.poll() is None, "emulator exited")
+                  try:
+                      state = sp.run(target + ["get-state"], capture_output=True, timeout=5)
+                      if state.returncode == 0 and state.stdout.strip() == b"device":
+                          break
+                      require(b"unauthorized" not in state.stderr.lower(), "unauthorized")
+                  except sp.TimeoutExpired:
+                      pass
+                  time.sleep(4)
+              timed("ADB_ONLINE", ["wait-for-device"], 15)
+              for _ in range(420):
+                  if shell("BOOT_POLL", "getprop sys.boot_completed") == "1":
+                      break
+                  time.sleep(5)
+              require(shell("BOOT_CHECK", "getprop sys.boot_completed") == "1", "boot incomplete")
+              mark("BOOT_READY")
+              require(shell("API", "getprop ro.build.version.sdk") == "35", "SDK mismatch")
+              require(shell("RELEASE", "getprop ro.build.version.release") in ("15","15.0"), "release mismatch")
+              isolated()
+              require(shell("BOOT_CONFIRM", "getprop sys.boot_completed") == "1", "boot changed")
+              mark("BOOT_CONFIRMED")
+              for service in ("input", "display", "window", "power"):
+                  found = shell("CHECK_" + service, "service check " + service)
+                  require(found == "Service " + service + ": found", service + " unavailable")
+              mark("SERVICES_FOUND")
+              screen("INITIAL")
+              check_lock("INITIAL")
+              mark("ANDROID_READY")
+              shell("STAY_ON", "svc power stayon true")
+              screen("BEFORE_KEY")
+              shell("WAKE_KEY", "input keyevent KEYCODE_WAKEUP")
+              require(screen("AFTER_KEY") == ("Awake", "ON"), "wake not confirmed")
+              check_lock("AFTER_KEY")
+              isolated()
+              require(emu.poll() is None, "emulator exited")
+              mark("WAKE_CHECK_OK")
+          finally:
+              mark("EMU_ALIVE=" + str(int(emu.poll() is None)))
+              if emu.poll() is None:
+                  emu.terminate()
+                  try:
+                      emu.wait(10)
+                  except sp.TimeoutExpired:
+                      emu.kill()
+                      emu.wait()
+              sp.run([adb, "kill-server"], capture_output=True, timeout=10)
+              mark("STOPPED")
+          PY
+      - name: Remove the temporary emulator
+        if: always()
+        shell: bash
+        run: |
+          set -eu
+          rm -rf -- "$RUNNER_TEMP/aosp35power"
+          test ! -e "$RUNNER_TEMP/aosp35power"
+          echo CLEANUP_OK
