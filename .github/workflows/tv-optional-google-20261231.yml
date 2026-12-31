@@ -1,0 +1,61 @@
+name: TV optional sign-in profile
+on:
+  push:
+    branches: ['qa/tv-optional-google-20261231']
+    paths: ['.github/workflows/tv-optional-google-20261231.yml']
+permissions: {}
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Test isolated pure decision and package marker check
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import re
+          
+          def require(ok, reason):
+              if not ok:
+                  raise ValueError(reason)
+          
+          def google_audience(value):
+              """Google is an optional, explicit sign-in alternative; empty means disabled."""
+              require(not value or re.fullmatch(r"[0-9]+-[a-z0-9]+[.]apps[.]googleusercontent[.]com",value),"audience")
+              return (value.encode(),) if value else ()
+          
+          def verify_public_inputs(dex, public):
+              require(all(x in dex for x in public),"public inputs missing")
+              if len(public)==2:
+                  require(not re.search(rb"[0-9]+-[a-zA-Z0-9_-]+[.]apps[.]googleusercontent[.]com",dex), "Google audience in mail-only release")
+          
+          # Synthetic values only. The production verifier, profile and credentials are not here.
+          import unittest
+          
+          class Profile(unittest.TestCase):
+              def test_optional_empty(self):
+                  self.assertEqual(google_audience(""), ())
+              def test_valid_when_enabled(self):
+                  value="0-test.apps.googleusercontent.com"
+                  self.assertEqual(google_audience(value), (value.encode(),))
+              def test_invalid(self):
+                  for value in (" ", "invalid", "0-test.apps.googleusercontent.com.invalid"):
+                      with self.subTest(value=value):
+                          with self.assertRaises(ValueError): google_audience(value)
+              def test_mail_public_inputs(self):
+                  verify_public_inputs(b"example-origin example-public", (b"example-origin",b"example-public"))
+              def test_mail_rejects_google(self):
+                  with self.assertRaises(ValueError):
+                      verify_public_inputs(b"example-origin example-public 0-test.apps.googleusercontent.com", (b"example-origin",b"example-public"))
+              def test_required_input_stays_required(self):
+                  with self.assertRaises(ValueError):
+                      verify_public_inputs(b"example-origin", (b"example-origin",b"example-public"))
+              def test_google_present(self):
+                  verify_public_inputs(b"example-origin example-public 0-test.apps.googleusercontent.com", (b"example-origin", b"0-test.apps.googleusercontent.com", b"example-public"))
+              def test_google_missing_if_configured(self):
+                  with self.assertRaises(ValueError):
+                      verify_public_inputs(b"example-origin example-public", (b"example-origin",b"0-test.apps.googleusercontent.com",b"example-public"))
+          
+          unittest.main(verbosity=2)
+          
+          PY
