@@ -21,12 +21,9 @@ jobs:
             test "$(git hash-object "$3")" = "$4"
             echo "SUITE_PUBLIC $3 $4"
           }
-          sourcefile b3afa74e18379fb672bc6994b3ab40effb97033f docs/apps/naxa-hotel/wave3-h9/h9-planning-candidate.mjs planning.mjs 21dfa6581ddc6ec254614acf5cddefdbbc3f87dd
-          sourcefile b3afa74e18379fb672bc6994b3ab40effb97033f docs/apps/naxa-hotel/wave3-h9/h9-attendance-candidate.mjs attendance.mjs 6d807a9bd15fa2ebfb81ca36ab42c90375d15533
-          sourcefile 90c52685126c1d512b07d3e6f3110cfaa8c3e877 apps/web/naxa-hotel/server/suite-staff-port.mjs roles.mjs 2d8d3050531c328f93d1afd7890448a9bb077489
           sourcefile 90c52685126c1d512b07d3e6f3110cfaa8c3e877 docs/apps/naxa-hotel/wave3-candidates/h5-linen-restock-preview.mjs linen.mjs 13913f91994619bd1e8da1eb23126dd3ef956bac
           sourcefile 90c52685126c1d512b07d3e6f3110cfaa8c3e877 docs/apps/naxa-hotel/wave3-candidates/h11-calendar-preview.mjs calendar.mjs 87f1eec02a8c8d766202b41e2de38b9b3195790f
-      - name: Observe new edge cases only
+      - name: Inspect only the linen and calendar fixtures on the product branch
         shell: bash
         run: |
           set -euo pipefail
