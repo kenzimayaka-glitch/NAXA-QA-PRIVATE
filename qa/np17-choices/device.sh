@@ -9,15 +9,22 @@ mkdir -p "$ANDROID_AVD_HOME"
 img='system-images;android-35;default;x86_64'
 sdkmanager 'platforms;android-36' 'build-tools;35.0.0' 'emulator' "$img" >"$tmp/sdk.log" 2>&1 || { echo SDK_UNAVAILABLE; grep -E 'Warning:|Error:' "$tmp/sdk.log" | head -4; exit 1; }
 avdmanager create avd --name band35 --device pixel_2 --package "$img" --path "$ANDROID_AVD_HOME/band35.avd" --force </dev/null >"$tmp/avd.log" 2>&1 || { echo AVD_UNAVAILABLE; exit 1; }
-accel=off
-if [[ -r /dev/kvm && -w /dev/kvm ]] && emulator -accel-check >/dev/null 2>&1; then accel=on; fi
-if [[ "$accel" == off ]]; then export ANDROID_I_WANT_MY_TCG=yes; fi
-echo "AVD API35 accel=$accel"
+# Use the standard hosted runner's existing Android virtualization support.
+# Only the SDK emulator runs in the VM's kvm group. No device or account changes.
+test -c /dev/kvm
+stat -c '%u:%g:%a' /dev/kvm > "$tmp/initial-mode"
+avd=("$ANDROID_HOME/emulator/emulator")
+if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+  test "$(stat -c %G /dev/kvm)" = kvm
+  avd=(sudo -n -u "$(id -un)" -g kvm ANDROID_HOME="$ANDROID_HOME" ANDROID_AVD_HOME="$ANDROID_AVD_HOME" "$ANDROID_HOME/emulator/emulator")
+fi
+"${avd[@]}" -accel-check
+echo 'AVD API35 accel=on'
 adb start-server >/dev/null 2>&1
 export ANDROID_SERIAL=emulator-5554
-emulator -avd band35 -port 5554 -accel "$accel" -gpu swiftshader_indirect -skin 720x1560 -no-window -no-snapshot -no-boot-anim -noaudio -no-metrics -cores 2 -memory 3000 -camera-back none -camera-front none >"$tmp/emulator.log" 2>&1 &
+"${avd[@]}" -avd band35 -port 5554 -accel on -gpu swiftshader_indirect -skin 720x1560 -no-window -no-snapshot -no-boot-anim -noaudio -no-metrics -cores 2 -memory 3000 -camera-back none -camera-front none >"$tmp/emulator.log" 2>&1 &
 epid=$!
-trap 'timeout 10 adb emu kill >/dev/null 2>&1 || true' EXIT
+trap 'timeout 10 adb emu kill >/dev/null 2>&1 || true; stat -c "%u:%g:%a" /dev/kvm | cmp "$tmp/initial-mode" - && echo "KVM device owner and mode unchanged"' EXIT
 dist='https://services.gradle.org/distributions/gradle-8.14.3-bin.zip'
 curl --max-time 160 -fsSL "$dist" -o "$tmp/gradle.zip"
 sum=$(curl --max-time 40 -fsSL "$dist.sha256")
@@ -35,6 +42,7 @@ for i in $(seq 1 148); do
 done
 test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 || { echo NO_BOOT; exit 1; }
 test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = 35
+adb shell svc power stayon true
 adb shell input keyevent 82
 adb shell wm dismiss-keyguard
 sleep 8
@@ -66,7 +74,8 @@ for method in "$@";do
  else
   fail=1
   echo "FAIL $code"
-  grep -E 'Error|Exception|^INSTRUMENTATION_(FAILED|CODE)|^Tests run|at qa.choices.BandTest' "$tmp/result" | cut -c1-170 | head -12 || true
+  adb logcat -d -v raw -b crash -s AndroidRuntime:E | grep -E '(^FATAL|Exception|Error|at qa.choices.BandTest)' | cut -c1-175 | head -12 || true
+  grep -E 'Error|Exception|shortMsg|longMsg|^INSTRUMENTATION_(FAILED|CODE)|^Tests run|at qa.choices.BandTest' "$tmp/result" | cut -c1-170 | head -12 || true
  fi
 done
 exit "$fail"
