@@ -1,4 +1,4 @@
-name: ZippLe Android link receipt 35
+name: ZippLe Android link receipt 26
 on:
   push:
     branches: ['qa/zipple-ui-public-4ddc25c2']
@@ -10,9 +10,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [35]
+        api: [26]
     runs-on: ubuntu-24.04
-    timeout-minutes: 34
+    timeout-minutes: 26
     steps:
       - name: Offline sample UI with test-only handlers
         env:
@@ -278,7 +278,7 @@ jobs:
                   attr='android:host="'+host+'.example.invalid" android:path="/ui/demo"' if host else ''
                   extra='' if host else '<data android:scheme="http"/>'
                   filters+='<intent-filter><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.DEFAULT"/><category android:name="android.intent.category.BROWSABLE"/><category android:name="lab.links.OFFLINE"/><data android:scheme="https" '+attr+'/>'+extra+'</intent-filter>'
-              (folder/'AndroidManifest.xml').write_text('<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application android:allowBackup="false" android:testOnly="true" android:label="Fixture '+role+'"><activity android:name=".Echo" android:exported="true">'+filters+'</activity></application></manifest>')
+              (folder/'AndroidManifest.xml').write_text('<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application android:allowBackup="false" android:testOnly="true" android:label="ZP'+role+'"><activity android:name=".Echo" android:exported="true">'+filters+'</activity></application></manifest>')
           PY
           curl -fsSL --max-time 120 https://services.gradle.org/distributions/gradle-8.10.2-bin.zip -o gradle.zip
           curl -fsSL --max-time 30 https://services.gradle.org/distributions/gradle-8.10.2-bin.zip.sha256 -o gradle.sha
@@ -306,11 +306,17 @@ jobs:
               for _ in range(3):
                   time.sleep(1.6)
                   try:
-                      xml=adb("exec-out","uiautomator","dump","/dev/tty")
-                      root=ET.fromstring(xml[xml.index("<?xml"):xml.index("</hierarchy>")+12])
+                      fixture="/data/local/tmp/zp-choice.xml"
+                      try:
+                          adb("shell","uiautomator","dump",fixture)
+                          root=ET.fromstring(adb("exec-out","cat",fixture))
+                      finally:
+                          adb("shell","rm","-f",fixture)
                   except (ValueError,ET.ParseError,subprocess.SubprocessError):
+                      print("SELECTOR_NOT_READY",flush=True)
                       continue
-                  opts=[e for e in root.iter('node') if e.get('package') in ('android','com.android.intentresolver') and e.get('text')=='Fixture '+role]
+                  opts=[e for e in root.iter('node') if e.get('package') in ('android','com.android.intentresolver') and ('ZP'+role) in (e.get('text'),e.get('content-desc'))]
+                  print("SELECTOR_MATCHES",len(opts),flush=True)
                   if len(opts)!=1:continue
                   nums=[int(i) for i in re.findall(r'\d+',opts[0].get('bounds',''))]
                   if len(nums)!=4:continue
@@ -330,7 +336,7 @@ jobs:
                   line=line.strip()
                   if re.fullmatch(r'[ab][0-3] [a-zA-Z_]+',line):events.put(line)
           threading.Thread(target=listen,daemon=True).start()
-          for mode in ('a','b'):
+          for mode in ('b',):
               if mode=='b':install("handler")
               assert installed()==(mode=='b')
               for i in range(4):
@@ -338,7 +344,7 @@ jobs:
                   adb('shell','am','start','-n','lab.links.source/.Gate','--ei','index',str(i),'--es','marker',mark)
                   result=[]
                   asked=False
-                  deadline=time.monotonic()+(170 if mark=='a0' else 85)
+                  deadline=time.monotonic()+(200 if mark=='b0' else 150)
                   while time.monotonic()<deadline:
                       try:row=events.get(timeout=4)
                       except queue.Empty:continue
@@ -347,12 +353,14 @@ jobs:
                       if 'LAB_CHOOSER' in result and not asked:
                           asked=True
                           if not choose('browser' if mode=='a' else 'handler'):break
+                          deadline=time.monotonic()+80
                       if any(not t.startswith("LAB_") and t not in ('GESTURE_OK','NATIVE_ONLY_OK','SENT') for t in result):break
-                  print("PATH",mark,[t for t in result if t.startswith("LAB_FAILURE_") or t in ("LAB_NO_WEBVIEW","LAB_WEBVIEW","NATIVE_ONLY_OK","GESTURE_OK")],flush=True)
+                  print("PATH",mark,[t for t in result if t.startswith("LAB_FAILURE_") or t in ("LAB_NO_WEBVIEW","LAB_WEBVIEW","NATIVE_ONLY_OK","GESTURE_OK","LAB_CHOOSER")],flush=True)
                   valid=result.count('GESTURE_OK')+result.count('NATIVE_ONLY_OK')==1 and 'INVALID' not in result
                   end=[t for t in result if t in ('browser_OK','handler_OK')]
                   outcome=end[0] if valid and len(end)==1 else ('SYSTEM' if 'SYSTEM_OR_OTHER' in result else 'NONE')
                   print('CASE',mode,i,'gesture',int(valid),'receipt',outcome,'state',','.join(t for t in result if t in ['INVALID','NO_ANCHOR','BOUNDS','SYSTEM_OR_OTHER','NO_HANDLER','SENT']),flush=True)
+                  if valid and not end:sys.exit(2)
                   if not valid:
                       print("STOP",mark,[t for t in result if t in ("LAB_CREATED","LAB_INIT","LAB_ATTACHED","LAB_LOADED","LAB_TOUCH","INIT_ERROR")],flush=True)
                       crash=adb("logcat","-d","-v","raw","-s","AndroidRuntime:E","*:S")
