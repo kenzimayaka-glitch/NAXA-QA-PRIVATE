@@ -25,17 +25,24 @@ jobs:
           export JAVA_HOME="$JAVA_HOME_17_X64"
           export PATH="$JAVA_HOME/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
           export ANDROID_SERIAL=emulator-5554
+          export ANDROID_USER_HOME="$work/sdk-home"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           cleanup() { if test -n "${avdpid:-}"; then adb -s emulator-5554 emu kill >/dev/null 2>&1 || true; fi; rm -rf "$work"; }
           trap cleanup EXIT
           img="system-images;android-$API;default;x86_64"
           echo "TOOLS $API"
           sdkmanager "platforms;android-35" "build-tools;35.0.0" "emulator" "$img" > sdk.log 2>&1 || { echo SDK_UNAVAILABLE; exit 1; }
-          echo no | avdmanager create avd -n uiSample -k "$img" --force > avd.log 2>&1 || { echo AVD_UNAVAILABLE;exit 1; }
+          avdmanager create avd --name zplab --device pixel_2 --package "$img" --path "$ANDROID_AVD_HOME/zplab.avd" --force </dev/null > avd.log 2>&1 || { echo AVD_UNAVAILABLE; tail -5 avd.log;exit 1; }
+          if [[ ! -s "$ANDROID_AVD_HOME/zplab.ini" || ! -s "$ANDROID_AVD_HOME/zplab.avd/config.ini" ]]; then
+            echo AVD_INCOMPLETE; tail -5 avd.log;exit 1
+          fi
+          emulator -list-avds | grep -x zplab
           accel=off
           if [[ -r /dev/kvm && -w /dev/kvm ]] && emulator -accel-check >/dev/null 2>&1;then accel=on;fi
           echo "BOOT accel=$accel"
           adb start-server
-          emulator -avd uiSample -accel "$accel" -port 5554 -no-window -gpu swiftshader_indirect -no-boot-anim -no-snapshot -noaudio -no-metrics -memory 2400 -cores 2 > emulator.log 2>&1 &
+          emulator -avd zplab -accel "$accel" -port 5554 -no-window -gpu swiftshader_indirect -no-boot-anim -no-snapshot -noaudio -no-metrics -memory 2400 -cores 2 -skin 540x960 > emulator.log 2>&1 &
           avdpid=$!
           mkdir -p source/src/main/assets
           cat > links.tsx <<'TS'
