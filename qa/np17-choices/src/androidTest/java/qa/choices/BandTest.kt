@@ -37,10 +37,12 @@ class BandTest {
         return null
     }
     private fun a11y(label:String) {
+        val service=automation
+        SystemClock.sleep(750)
         val limit=SystemClock.uptimeMillis()+16000
         var diagnostic=""
         do {
-            var node=a11yNode(automation.rootInActiveWindow,label)
+            var node=a11yNode(service.rootInActiveWindow,label)
             while(node!=null && !node.isClickable) node=node.parent
             diagnostic="found="+(node!=null)+" clickable="+node?.isClickable+" focusable="+node?.isFocusable+" selected="+node?.isSelected
             if(node!=null && node.packageName=="qa.choices" && node.isEnabled && node.isFocusable) {
@@ -66,7 +68,6 @@ class BandTest {
         val current=mutableIntStateOf(start)
         val direction=if(rtl) LayoutDirection.Rtl else LayoutDirection.Ltr
         val host=ui.activity
-        check(automation.serviceInfo!=null)
         ui.runOnUiThread {
             host.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
@@ -88,9 +89,29 @@ class BandTest {
             }
         }
         val strip=ui.onNodeWithTag("viewport",useUnmergedTree=true)
-        ui.waitUntil(timeoutMillis=60000) {
-            runCatching { strip.fetchSemanticsNode().boundsInWindow.width>0f && host.hasWindowFocus() }.getOrDefault(false)
+        fun ready():Boolean=ui.runOnUiThread { host.hasWindowFocus() && host.window.decorView.isShown }
+        val service=automation
+        val options=requireNotNull(service.serviceInfo)
+        options.flags=options.flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+        service.serviceInfo=options
+        var attempts=0
+        while (!ready() && attempts++ < 6) {
+            val root=automation.rootInActiveWindow
+            val waiting=root?.findAccessibilityNodeInfosByViewId("android:id/aerr_wait")?.singleOrNull()
+            val kind=when(root?.packageName?.toString()){
+                "android" -> "system"
+                "qa.choices" -> "host"
+                "com.android.systemui" -> "ui"
+                null -> "none"
+                else -> "other"
+            }
+            mark(code+" waiting="+kind+" anr="+(waiting!=null))
+            if (kind=="system" && waiting!=null && waiting.text?.toString()?.equals("Wait",ignoreCase=true)==true && waiting.isClickable && waiting.isVisibleToUser)
+                waiting.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            SystemClock.sleep(1500)
         }
+        check(ready()) { "Android activity did not gain focus" }
+        check(strip.fetchSemanticsNode().boundsInWindow.width>0f)
         settle()
         val view=strip.fetchSemanticsNode()
         val scale=view.layoutInfo.density.fontScale

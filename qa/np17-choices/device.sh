@@ -9,12 +9,12 @@ mkdir -p "$ANDROID_AVD_HOME"
 img='system-images;android-35;default;x86_64'
 sdkmanager 'platforms;android-36' 'build-tools;35.0.0' 'emulator' "$img" >"$tmp/sdk.log" 2>&1 || { echo SDK_UNAVAILABLE; grep -E 'Warning:|Error:' "$tmp/sdk.log" | head -4; exit 1; }
 avdmanager create avd --name band35 --device pixel_2 --package "$img" --path "$ANDROID_AVD_HOME/band35.avd" --force </dev/null >"$tmp/avd.log" 2>&1 || { echo AVD_UNAVAILABLE; exit 1; }
-sed -i -e 's/^hw.lcd.density.*/hw.lcd.density=240/' -e 's/^hw.lcd.width.*/hw.lcd.width=480/' -e 's/^hw.lcd.height.*/hw.lcd.height=960/' "$ANDROID_AVD_HOME/band35.avd/config.ini"
+sed -i -e 's/^hw.lcd.density.*/hw.lcd.density=160/' -e 's/^hw.lcd.width.*/hw.lcd.width=320/' -e 's/^hw.lcd.height.*/hw.lcd.height=640/' "$ANDROID_AVD_HOME/band35.avd/config.ini"
 export ANDROID_I_WANT_MY_TCG=yes
 echo "AVD API35 software CPU"
 adb start-server >/dev/null 2>&1
 export ANDROID_SERIAL=emulator-5554
-emulator -avd band35 -port 5554 -accel off -gpu swiftshader_indirect -skin 480x960 -no-window -no-snapshot -no-boot-anim -noaudio -no-metrics -cores 4 -memory 3000 -camera-back none -camera-front none >"$tmp/emulator.log" 2>&1 &
+emulator -avd band35 -port 5554 -accel off -gpu swiftshader_indirect -skin 320x640 -no-window -no-snapshot -no-boot-anim -noaudio -no-metrics -cores 2 -memory 3000 -camera-back none -camera-front none >"$tmp/emulator.log" 2>&1 &
 epid=$!
 trap 'timeout 10 adb emu kill >/dev/null 2>&1 || true' EXIT
 dist='https://services.gradle.org/distributions/gradle-8.14.3-bin.zip'
@@ -36,11 +36,11 @@ test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 || { echo NO_BOO
 test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = 35
 adb shell svc power stayon true
 adb shell settings put system screen_off_timeout 1800000
-adb shell input keyevent 82
+adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
 sleep 8
-adb shell wm density 240
-adb shell wm size 480x960
+adb shell wm density 160
+adb shell wm size 320x640
 adb shell wm density
 adb shell wm size
 for apk in build/outputs/apk/debug/*.apk build/outputs/apk/androidTest/debug/*.apk; do
@@ -65,6 +65,7 @@ for method in "$@";do
  sleep 5
  adb shell input keyevent KEYCODE_WAKEUP
  adb shell wm dismiss-keyguard
+ adb shell dumpsys window | grep -E 'mCurrentFocus=|mFocusedApp=' | grep -oE "Application Not Responding|Keyguard|SystemUI|Launcher|ANR|Application Error|Not Responding|StatusBar|systemui" | head -3 || true
  adb logcat -c
  timeout 285 adb shell am instrument -w -r -e class "qa.choices.BandTest#$method" qa.choices.test/androidx.test.runner.AndroidJUnitRunner >"$tmp/result" 2>&1 || fail=1
  adb logcat -d -v raw -s 'BandProof:I' >"$tmp/proof"
