@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="draft_return">تسجيل الدخول إلى BOOTIK</string>
+    <string name="setup_subtitle">حضّر نشاطك التجاري على هذا الجهاز. يمكنك مراجعة مسوداتك دون اتصال.</string>
+    <string name="universe_retailer">تجارة التجزئة</string>
+    <string name="universe_retailer_desc">اختر من بين 14 نوعًا من الأنشطة بحسب المنتجات التي تبيعها.</string>
+    <string name="universe_distributor">التوزيع</string>
+    <string name="universe_distributor_next">لإدارة مستودع أو طلبات بين المتاجر، سجّل الدخول بحساب الموزّع.</string>
+    <string name="setup_workspace_title">إعداد نشاطي</string>
+    <string name="business_name">اسم المؤسسة</string>
+    <string name="site_name">اسم أول نقطة بيع</string>
+    <string name="profile_selection_title">اختر النشاط الرئيسي</string>
+    <string name="save_local_draft">حفظ المسودة</string>
+    <string name="local_only_warning">تظل هذه المسودة مرئية على هذا الجهاز. لا تنشئ حسابًا أو اشتراكًا أو نقطة بيع على الإنترنت، ولا تربطك بأي موزّع. يتطلب التفعيل صلاحية دخول تمنحها إدارة عائلة NAXA.</string>
+    <string name="local_draft_saved">حُفظت المسودة على هذا الجهاز فقط.</string>
+    <string name="local_draft_error">تعذّر الحفظ. تحقّق من المساحة المتاحة وأعد المحاولة.</string>
+    <string name="local_drafts_title">المسودات المحلية</string>
+    <string name="no_local_drafts">لا توجد مسودات محلية بعد.</string>
+    <string name="local_draft_state">على هذا الجهاز · لم تتم المزامنة</string>
+
+    <string name="profile_boutique">متجر</string>
+    <string name="profile_boutique_desc">بيع سريع وأسعار التجزئة والجملة والبيع الآجل والمورّدون والمبيعات اليومية.</string>
+    <string name="profile_superette">متجر صغير للخدمة الذاتية</string>
+    <string name="profile_superette_desc">الرموز الشريطية والأقسام والدفعات وتواريخ الصلاحية وصناديق البيع والجرد السريع.</string>
+    <string name="profile_poissonnerie">متجر أسماك</string>
+    <string name="profile_poissonnerie_desc">الأنواع والوزن الفعلي والواردات والطزاجة والحفظ والفاقد وأسعار اليوم.</string>
+    <string name="profile_boulangerie">مخبز</string>
+    <string name="profile_boulangerie_desc">المواد الأولية والوصفات ودفعات الخَبز والإنتاج والبضاعة غير المبيعة والفاقد.</string>
+    <string name="profile_shopping">ملابس وأحذية وحقائب ومجوهرات</string>
+    <string name="profile_shopping_desc">المقاسات والألوان والتشكيلات والخيارات والحقائب والمجوهرات والعروض والاستبدال.</string>
+    <string name="profile_alimentation">مواد غذائية</string>
+    <string name="profile_alimentation_desc">البيع بالوزن والكيلوغرامات والأكياس واللترات وتحويل الوحدات والأسعار حسب الكمية.</string>
+    <string name="profile_cave">متجر مشروبات</string>
+    <string name="profile_cave_desc">المشروبات والزجاجات والكراتين والصناديق والبراميل والعبوات المستردة والمرتجعات.</string>
+    <string name="profile_quincaillerie">متجر أدوات ومعدّات</string>
+    <string name="profile_quincaillerie_desc">المراجع الفنية والأبعاد والوحدات المتعددة والتحويلات وعروض الأسعار.</string>
+    <string name="profile_parfumerie">متجر عطور</string>
+    <string name="profile_parfumerie_desc">العلامات التجارية والأحجام والدفعات والمجموعات والعيّنات والمنتجات الثمينة.</string>
+    <string name="profile_boucherie">ملحمة</string>
+    <string name="profile_boucherie_desc">قطع اللحم والوزن والتقطيع والمردود والفاقد والمصدر والحفظ.</string>
+    <string name="profile_ferme">مزرعة</string>
+    <string name="profile_ferme_desc">المحاصيل والبيض والحليب والدفعات وتواريخ الجمع والكميات والفاقد.</string>
+    <string name="profile_depot_gaz">مستودع غاز</string>
+    <string name="profile_depot_gaz_desc">الأسطوانات حسب العلامة والسعة، الممتلئة والفارغة، والتأمينات والمرتجعات والتوصيل.</string>
+    <string name="profile_supermarche">سوبرماركت</string>
+    <string name="profile_supermarche_desc">الأقسام والأرفف وصناديق البيع المتعددة والمستودعات والجرد الدوري.</string>
+    <string name="profile_brocante">متجر مستعمل وتحف</string>
+    <string name="profile_brocante_desc">قطع فريدة أو مستعملة وحالتها ومصدرها وصورها وتقييمها وأسعارها القابلة للتفاوض.</string>
+</resources>

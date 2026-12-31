@@ -1,0 +1,131 @@
+{
+ "source": "da134c4658acfe5bd792a6ad22cb82dc665d1059",
+ "components": {
+  "app": {
+   "path": "apps/android/bootik/src/main/AndroidManifest.xml",
+   "first": 8,
+   "last": 13,
+   "sha256": "7640b3cb9ae17bb9e7c57688f3485b5615bd88c5f2cb31c0eefc2849d5b902ec",
+   "blob": "72b61a4a5f096dfe8b58bbdeabc5cea8503076f0",
+   "file": "app/src/main/AndroidManifest.xml",
+   "line": 2
+  },
+  "launch": {
+   "path": "apps/android/bootik/src/main/AndroidManifest.xml",
+   "first": 29,
+   "last": 38,
+   "sha256": "b6254453df443e11acf238cf540b70aaf511389a0e4664eaee511d0eec0b6d2e",
+   "blob": "72b61a4a5f096dfe8b58bbdeabc5cea8503076f0",
+   "file": "app/src/main/AndroidManifest.xml",
+   "line": 8
+  },
+  "org": {
+   "path": "apps/android/bootik/src/main/java/cm/naxa/bootik/BootikOrganizationMode.kt",
+   "first": 1,
+   "last": 95,
+   "sha256": "a262f4d076ed915e19725805c6ce010a19fd2b2112adbf6ae48222a795ae4ff9",
+   "blob": "a18d9732ed555428eae28fe3be8fe60ebcb32829",
+   "file": "app/src/main/java/BootikOrganizationMode.kt",
+   "line": 1
+  },
+  "choice": {
+   "path": "apps/android/bootik/src/main/java/cm/naxa/bootik/BootikAccountCatalog.kt",
+   "first": 77,
+   "last": 85,
+   "sha256": "28dc25121cb8fe81799b935d71ff77aeeeb76b85032dc39386bef8e66751072d",
+   "blob": "067cfee914e917ceca5b2cf2728734318b1631ea",
+   "file": "app/src/main/java/Entry.kt",
+   "line": 18
+  },
+  "heading": {
+   "path": "apps/android/bootik/src/main/java/cm/naxa/bootik/BootikAccountCatalog.kt",
+   "first": 97,
+   "last": 107,
+   "sha256": "736ed568af3feeff45e8f34727b9cd2ea6d1d53e5cbc9ea675eb35b1e3fe48e6",
+   "blob": "067cfee914e917ceca5b2cf2728734318b1631ea",
+   "file": "app/src/main/java/Entry.kt",
+   "line": 27
+  },
+  "state": {
+   "path": "apps/android/bootik/src/main/java/cm/naxa/bootik/BootikStage.kt",
+   "first": 20,
+   "last": 26,
+   "sha256": "9e3ce348c2fc939fd6fa38bc32ba86d854a8847358de23f32a6c7905e9228282",
+   "blob": "a936f5a3b1b54945292066360bfbd8eeb62c362b",
+   "file": "app/src/main/java/Entry.kt",
+   "line": 38
+  },
+  "scope": {
+   "path": "apps/android/bootik/src/main/java/cm/naxa/bootik/BootikRouteMemory.kt",
+   "first": 8,
+   "last": 10,
+   "sha256": "38cb7a2c71b884ab1977a23a606a32b02efee3521815b13566d555b78a250e6a",
+   "blob": "d787bfc83c27ee8cfd29b25ce35c61de2d063f60",
+   "file": "app/src/main/java/Entry.kt",
+   "line": 45
+  },
+  "label": {
+   "path": "apps/android/bootik/src/main/java/cm/naxa/bootik/BootikProfilePresentation.kt",
+   "first": 11,
+   "last": 61,
+   "sha256": "baf288eb6c0152690d7d41469a4dd41a3d8c7b69c2edef8c5a8b1856477bf708",
+   "blob": "653227e75ffff03bf3886d2f9edc709109498874",
+   "file": "app/src/main/java/Entry.kt",
+   "line": 48
+  },
+  "radio": {
+   "path": "apps/android/bootik/src/main/java/cm/naxa/bootik/BootikMasterPanel.kt",
+   "first": 260,
+   "last": 271,
+   "sha256": "fe429ca60ab565f8f848d7d07681bbb84ac41b5c229540fe7f5d59ea96fa5df0",
+   "blob": "08650555a37d6453d44f361f7139ea8a94f1aeec",
+   "file": "app/src/main/java/Entry.kt",
+   "line": 100
+  },
+  "entry": {
+   "path": "apps/android/bootik/src/main/java/cm/naxa/bootik/BootikMasterPanel.kt",
+   "first": 62,
+   "last": 167,
+   "sha256": "f89672001ed09e51a71ea23421de721d5c453e7f20f13b8ffa646e051a2d378d",
+   "blob": "08650555a37d6453d44f361f7139ea8a94f1aeec",
+   "file": "app/src/main/java/Entry.kt",
+   "line": 112
+  },
+  "installed": {
+   "path": "apps/android/bootik/src/androidTest/java/cm/naxa/bootik/OverlayJourney18Test.kt",
+   "first": 371,
+   "last": 399,
+   "sha256": "c56d6cc7a0f74eef4e1fed5e53c8f61a64fd876c8253d434986c8708daf0689c",
+   "blob": "458411d0fe6383994f928860cd076eff34f32071",
+   "file": "app/src/androidTest/java/OverlayJourney18Test.kt",
+   "line": 21
+  },
+  "fr": {
+   "path": "apps/android/bootik/src/main/res/values/strings.xml",
+   "first": 1,
+   "last": 50,
+   "sha256": "d9e74a02cb8683cef6c4536535dd6fd76f0e9098260bf42e76a64f1f20baf1ef",
+   "blob": "0e54f3e57836650ce4295f7d1fdce1204069503c",
+   "file": "app/src/main/res/values/strings.xml",
+   "line": 1
+  },
+  "en": {
+   "path": "apps/android/bootik/src/main/res/values-en/strings.xml",
+   "first": 1,
+   "last": 49,
+   "sha256": "24f4f0d7a78edf40251ec63fe789f2b3c16e7202f93ec2b2b5a378a3bf78e17c",
+   "blob": "830a8452a6a6cb9693aad918a069c58d997471ff",
+   "file": "app/src/main/res/values-en/strings.xml",
+   "line": 1
+  },
+  "ar": {
+   "path": "apps/android/bootik/src/main/res/values-ar/strings.xml",
+   "first": 1,
+   "last": 49,
+   "sha256": "81c8c54d6817b76fa9057bb5b65de15cd756b9393ba9e32f7ee619cfa78d19ea",
+   "blob": "e69f14bfb38eaff7b66c9dbfd29a0d8a25f06eab",
+   "file": "app/src/main/res/values-ar/strings.xml",
+   "line": 1
+  }
+ }
+}
