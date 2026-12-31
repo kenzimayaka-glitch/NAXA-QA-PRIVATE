@@ -1,0 +1,38 @@
+name: SUITE H9 public synthetic checks
+on:
+  push:
+    branches: [qa/suite-h9-port-20261231]
+    paths: ['.github/workflows/suite-h9-port-20261231.yml']
+permissions: {}
+jobs:
+  manifest:
+    if: github.repository == 'kenzimayaka-glitch/NAXA-QA-PRIVATE' && github.event.repository.private == false && github.ref == 'refs/heads/qa/suite-h9-port-20261231'
+    timeout-minutes: 5
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Verify official GoTrue image metadata without starting a container
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$RUNNER_TEMP"
+          image=docker.io/supabase/gotrue
+          root=sha256:6a916b47af0386b7e0152ca84f3d45d050bf056e449a75a5460b48742fd67822
+          docker buildx imagetools inspect "$image@$root" --raw > index.json
+          test "sha256:$(sha256sum index.json|cut -d' ' -f1)" = "$root"
+          child=$(jq -er 'if .manifests then [.manifests[]|select(.platform.os=="linux" and .platform.architecture=="amd64")]|if length==1 then .[0].digest else error("ambiguous platform") end else empty end' index.json) || { jq -e '.config.digest' index.json >/dev/null; child=$root; }
+          [[ "$child" =~ ^sha256:[0-9a-f]{64}$ ]]
+          docker buildx imagetools inspect "$image@$child" --raw > amd64.json
+          test "sha256:$(sha256sum amd64.json|cut -d' ' -f1)" = "$child"
+          config=$(jq -er '.config.digest' amd64.json)
+          [[ "$config" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "SUITE_IMAGE child=$child config=$config"
+          docker pull --platform linux/amd64 "$image@$child" >/dev/null
+          docker image inspect "$image@$child" | jq -e --arg digest "$config" '.[0]|.Id==$digest and .Architecture=="amd64" and .Os=="linux"' >/dev/null
+          user=$(docker image inspect "$image@$child" --format '{{.Config.User}}')
+          [[ "$user" =~ ^[a-zA-Z0-9_:-]*$ ]]
+          echo "SUITE_IMAGE platform=linux/amd64 user=${user:-default-root}"
+          cid=$(docker create --network none "$image@$child")
+          trap 'docker rm "$cid" >/dev/null' EXIT
+          docker cp "$cid:/etc/passwd" passwd
+          awk -F: -v u="${user:-root}" 'BEGIN{split(u,n,":")} $1==n[1] || $3==n[1] {print "SUITE_IMAGE uid=" $3 " gid=" $4;found=1} END{if(!found) exit 1}' passwd
