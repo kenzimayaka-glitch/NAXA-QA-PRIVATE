@@ -1,0 +1,293 @@
+name: Collect - rendu isole du champ Accueil 2e0bb471
+on:
+  push:
+    branches: ['ci/collect-home-ref-2e0bb471']
+    paths: ['.github/workflows/collect-home-render-2e0bb471.yml']
+permissions: {}
+jobs:
+  render:
+    if: github.repository == 'kenzimayaka-glitch/NAXA-QA-PRIVATE' && github.ref == 'refs/heads/ci/collect-home-ref-2e0bb471' && github.event.repository.private == false && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Android API 35 - Compose, native graphics, synthetic rows
+        shell: bash
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          cd "$tmp"
+          dist=https://services.gradle.org/distributions/gradle-8.13-bin.zip
+          curl -fsSL --retry 2 "$dist" -o gradle.zip
+          printf '%s  gradle.zip\n' "$(curl -fsSL --retry 2 "$dist.sha256")" | sha256sum -c -
+          unzip -q gradle.zip
+          mkdir -p src/{main,test}/java/cm/naxa/collect
+          cat > settings.gradle <<'END'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name='collect-render'
+          END
+          cat > build.gradle <<'END'
+          plugins {
+           id 'com.android.library' version '8.11.1'
+           id 'org.jetbrains.kotlin.android' version '2.2.21'
+           id 'org.jetbrains.kotlin.plugin.compose' version '2.2.21'
+          }
+          android {
+           namespace 'cm.naxa.collect.render'
+           compileSdk 36
+           defaultConfig { minSdk 26; targetSdk 35 }
+           compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+           buildFeatures { compose true }
+           testOptions.unitTests.includeAndroidResources = true
+          }
+          kotlin { jvmToolchain(17) }
+          dependencies {
+           implementation platform('androidx.compose:compose-bom:2025.12.00')
+           implementation 'androidx.activity:activity-compose:1.12.1'
+           implementation 'androidx.compose.material3:material3'
+           testImplementation platform('androidx.compose:compose-bom:2025.12.00')
+           testImplementation 'androidx.compose.ui:ui-test-junit4'
+           testImplementation 'org.robolectric:robolectric:4.16'
+           testImplementation 'junit:junit:4.13.2'
+          }
+          tasks.withType(Test).configureEach {
+           maxHeapSize='3g'
+           systemProperty 'robolectric.dependency.repo.url','https://repo.maven.apache.org/maven2'
+           testLogging {events 'passed','failed';showStandardStreams=true;exceptionFormat='full'}
+          }
+          END
+          printf '%s\n' android.useAndroidX=true 'org.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8' kotlin.compiler.execution.strategy=in-process > gradle.properties
+          cat > src/main/AndroidManifest.xml <<'END'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+           <application android:theme="@android:style/Theme.Material.Light.NoActionBar">
+            <activity android:name="androidx.activity.ComponentActivity" android:exported="false"/>
+           </application>
+          </manifest>
+          END
+          helper=src/main/java/cm/naxa/collect/HomeReferenceQuery.kt
+          testfile=src/test/java/cm/naxa/collect/HomeRenderTest.kt
+          cat > "$helper" <<'END'
+          package cm.naxa.collect
+
+          /** Local search only. A receipt code must never become a shorter list reference. */
+          internal class HomeReferenceQuery(input: String) {
+              val text = input.takeIf { it.length <= 36 }.orEmpty()
+              val tooLong = input.length > 32
+
+              fun matches(reference: String): Boolean =
+                  !tooLong && reference.contains(text, ignoreCase = true)
+          }
+          END
+          cat > "$testfile" <<'END'
+          package cm.naxa.collect
+
+          import android.content.ClipData
+          import android.content.ClipboardManager
+          import android.graphics.Bitmap
+          import android.graphics.Canvas
+          import androidx.activity.ComponentActivity
+          import androidx.compose.animation.AnimatedVisibility
+          import androidx.compose.foundation.*
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.foundation.lazy.*
+          import androidx.compose.foundation.text.KeyboardActions
+          import androidx.compose.foundation.text.KeyboardOptions
+          import androidx.compose.material3.*
+          import androidx.compose.runtime.*
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.focus.*
+          import androidx.compose.ui.platform.*
+          import androidx.compose.ui.semantics.*
+          import androidx.compose.ui.test.*
+          import androidx.compose.ui.test.junit4.createAndroidComposeRule
+          import androidx.compose.ui.text.AnnotatedString
+          import androidx.compose.ui.text.TextLayoutResult
+          import androidx.compose.ui.text.input.*
+          import androidx.compose.ui.unit.*
+          import org.junit.Rule
+          import org.junit.Test
+          import org.junit.runner.RunWith
+          import org.robolectric.RobolectricTestRunner
+          import org.robolectric.annotation.*
+
+          private const val code="D1234567-ABCD-4ABC-B123-000000001234"
+          private enum class Profession { HOLDER }
+          private data class Example(val ref:String,val section:Int=2,val state:String="CHECKED")
+          @Composable private fun Sample(){
+              val i=0
+              val lang="fr"
+              val job=Profession.HOLDER
+              val source=listOf(Example(code.take(32)),Example("SECOND"))
+              val owner=LocalFocusManager.current
+              val positions=listOf(rememberLazyListState())
+              val filter=remember{RecordFilter()}
+              fun t(fr:String,en:String,ar:String)=when(lang){"ar"->ar;"en"->en;else->fr}
+                          val holderReceipts=job==Profession.HOLDER && i==2
+                          val holderHome=job==Profession.HOLDER && i==0
+                          val homeQuery=if(holderHome)filter.homeQuery else null
+                          val invalid=homeQuery?.tooLong ?: filter.tooLong
+                          val records=if(invalid)emptyList() else source.filter{r->
+                              (filter.state==null || r.state==filter.state) &&
+                                  (homeQuery?.matches(r.ref) ?: r.ref.contains(filter.query,true))
+                          }
+                          fun status(value:String)=when(value){
+                              "CHECKED"->t("Vérifié","Checked","تم التحقق")
+                              "DISPUTED"->t("Contesté","Disputed","محل نزاع")
+                              "CLOSED"->t("Clos","Closed","مغلق")
+                              else->t("En attente","Pending","قيد الانتظار")
+                          }
+                          fun closeSearch(){owner.clearFocus();filter.open=false;filter.query="";filter.tooLong=false;filter.homeQuery=null}
+              if(source.isEmpty()){
+                  return
+                          }else LazyColumn(Modifier.fillMaxSize().testTag("work-list-"+i),state=positions[i],contentPadding=PaddingValues(18.dp),
+                              verticalArrangement=Arrangement.spacedBy(12.dp)){
+                                  if(source.size>1 || filter.open || filter.state!=null)item{
+                                      val requester=remember{FocusRequester()}
+                                      var pendingFocus by remember{mutableStateOf(false)}
+                                      val options=listOf("PENDING","DISPUTED","CHECKED","CLOSED").filter{v->
+                                          filter.state==v || source.any{it.state==v}
+                                      }
+                                      Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                                          TextButton(onClick={if(filter.open)closeSearch() else {pendingFocus=true;filter.open=true}},
+                                              modifier=Modifier.testTag("work-search").heightIn(min=48.dp)){
+                                              Text(if(filter.open)t("Fermer la recherche","Close search","إغلاق البحث")
+                                                  else t("Rechercher une référence","Find a reference","بحث عن مرجع"))
+                                          }
+                                          AnimatedVisibility(visible=filter.open){
+                                              OutlinedTextField(homeQuery?.text ?: filter.query,{v->
+                                                  if(holderHome)filter.homeQuery=HomeReferenceQuery(v)
+                                                  else {
+                                                      filter.tooLong=holderReceipts && v.length>32
+                                                      filter.query=if(filter.tooLong)"" else v.take(32)
+                                                  }
+                                              },isError=invalid,
+                                                  modifier=Modifier.fillMaxWidth().focusRequester(requester).testTag("work-query"),
+                                                  singleLine=!holderHome,label={Text(t("Référence","Reference","المرجع"))},
+                                                  keyboardOptions=KeyboardOptions(capitalization=KeyboardCapitalization.Characters,
+                                                      autoCorrectEnabled=false,imeAction=ImeAction.Search),
+                                                  keyboardActions=KeyboardActions(onSearch={owner.clearFocus()}))
+                                              if(filter.open && pendingFocus)LaunchedEffect(Unit){requester.requestFocus();pendingFocus=false}
+                                          }
+                                          if(options.size>1 || filter.state!=null)Row(Modifier.fillMaxWidth().horizontalScroll(filter.statusPosition),
+                                              horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                              for(v in options)FilterChip(selected=filter.state==v,
+                                                  onClick={owner.clearFocus();filter.state=if(filter.state==v)null else v},
+                                                  label={Text(status(v))},modifier=Modifier.heightIn(min=48.dp).testTag("work-status-"+v))
+                                          }
+                                      }
+                                  }
+                                  item{
+                                      if(invalid)Text(t("Cette recherche accepte uniquement les références de la liste, jusqu’à 32 caractères.",
+                                          "Search by a reference from the list, up to 32 characters.",
+                                          "ابحث بمرجع من القائمة لا يتجاوز ٣٢ حرفًا."),
+                                          Modifier.testTag("work-reference-limit").semantics{liveRegion=LiveRegionMode.Polite},color=MaterialTheme.colorScheme.error)
+                                      else if(records.isEmpty())Text(if(source.isEmpty())t("Aucune référence attribuée dans cette rubrique.","No records assigned in this section.","لا توجد مراجع مسندة في هذا القسم.")
+                                          else t("Aucune correspondance. Modifiez la référence ou le filtre.","No match. Change the reference or filter.","لا توجد نتائج. غيّر المرجع أو مرشح البحث."),Modifier.testTag("work-empty").semantics{ liveRegion=LiveRegionMode.Polite })
+                                  }
+                                  items(records,key={it.section.toString()+it.ref}){r->
+                                      Column(Modifier.fillMaxWidth().heightIn(min=56.dp)){
+                                          Text(AnnotatedString("\u2066"+r.ref+"\u2069"),Modifier.fillMaxWidth().testTag("work-reference"),softWrap=true,style=MaterialTheme.typography.titleMedium)
+                                      }
+                                  }
+                          }
+          }
+          private class RecordFilter {
+              val statusPosition=ScrollState(0)
+              var open by mutableStateOf(false)
+              var query by mutableStateOf("")
+              var tooLong by mutableStateOf(false)
+              var homeQuery by mutableStateOf<HomeReferenceQuery?>(null)
+              var state by mutableStateOf<String?>(null)
+          }
+
+          @RunWith(RobolectricTestRunner::class)
+          @Config(sdk=[35], qualifiers="fr-w360dp-h720dp-xhdpi")
+          @GraphicsMode(GraphicsMode.Mode.NATIVE)
+          @LooperMode(LooperMode.Mode.PAUSED)
+          class HomeRenderTest {
+              @get:Rule val ui=createAndroidComposeRule<ComponentActivity>()
+              @Test fun pasteFullCodeOnHome(){
+                  ui.setContent {
+                      MaterialTheme {
+                          Surface(Modifier.fillMaxSize()) { Sample() }
+                      }
+                  }
+                  ui.onNodeWithTag("work-search").performClick()
+                  val field=ui.onNodeWithTag("work-query")
+                  field.assertIsDisplayed().performClick().performTextReplacement(code.take(32))
+                  ui.onNodeWithTag("work-reference").assertIsDisplayed().assertTextContains(code.take(32),substring=true)
+                  field.performTextClearance()
+                  ui.runOnIdle {
+                      ui.activity.getSystemService(ClipboardManager::class.java)
+                          .setPrimaryClip(ClipData.newPlainText("sample",code))
+                  }
+                  field.performSemanticsAction(SemanticsActions.PasteText){check(it())}
+                  ui.waitForIdle()
+                  val node=field.assertIsDisplayed().fetchSemanticsNode()
+                  check(node.config[SemanticsProperties.EditableText].text==code)
+                  ui.onAllNodesWithTag("work-reference",useUnmergedTree=true).assertCountEquals(0)
+                  ui.onNodeWithTag("work-empty").assertDoesNotExist()
+                  val error=ui.onNodeWithTag("work-reference-limit").assertIsDisplayed()
+                      .assertTextEquals("Cette recherche accepte uniquement les références de la liste, jusqu’à 32 caractères.")
+                  check(error.fetchSemanticsNode().config[SemanticsProperties.LiveRegion]==LiveRegionMode.Polite)
+                  val layouts=mutableListOf<TextLayoutResult>()
+                  field.performSemanticsAction(SemanticsActions.GetTextLayoutResult){ check(it(layouts)) }
+                  val layout=layouts.single { it.layoutInput.text.text==code }
+                  val bounds=node.boundsInRoot
+                  println("RENDER length="+code.length+" lines="+layout.lineCount+" layout="+layout.size+" field="+bounds+" overflow="+layout.hasVisualOverflow)
+                  check(layout.lineCount>=2 && !layout.hasVisualOverflow)
+                  check(layout.getLineEnd(layout.lineCount-1,visibleEnd=true)==36)
+                  check(layout.size.width<=bounds.width+1 && layout.size.height<=bounds.height+1)
+                  check(error.fetchSemanticsNode().boundsInRoot.top>=bounds.bottom-1)
+                  for(i in code.indices){
+                      val box=layout.getBoundingBox(i)
+                      check(box.width>0 && box.height>0 && box.left>=-1 && box.top>=-1 &&
+                          box.right<=layout.size.width+1 && box.bottom<=layout.size.height+1)
+                  }
+                  ui.runOnIdle {
+                      val view=ui.activity.window.decorView
+                      val image=Bitmap.createBitmap(view.width,view.height,Bitmap.Config.ARGB_8888)
+                      view.draw(Canvas(image))
+                      val pixels=IntArray(view.width*view.height)
+                      image.getPixels(pixels,0,view.width,0,0,view.width,view.height)
+                      val palette=pixels.toSet().size
+                      println("RENDER native="+view.width+"x"+view.height+" colors="+palette)
+                      check(palette>24)
+                      java.io.File("build/render").mkdirs()
+                      java.io.File("build/render/synthetic.png").outputStream().use {
+                          check(image.compress(Bitmap.CompressFormat.PNG,100,it))
+                      }
+                      image.recycle()
+                  }
+                  field.performTextReplacement("SECOND")
+                  error.assertDoesNotExist()
+                  ui.onNodeWithTag("work-reference").assertIsDisplayed().assertTextContains("SECOND",substring=true)
+                  println("RENDER prefix=1 paste36=1 boxes=36 false_match=0 limit=visible live=polite corrected=1")
+              }
+          }
+          END
+          echo "c7729ea1406152a2c2c73d6a857a599d5f114f4693db30dca88228106f1c9c0c  $helper" | sha256sum -c -
+          echo "b448c58891d17edf96992e870006e179349c3dbd5e146546c59742a102b920b7  $testfile" | sha256sum -c -
+          sha256sum "$helper" "$testfile"
+          python3 - "$testfile" <<'PY'
+          import hashlib,sys
+          lines=open(sys.argv[1]).readlines()
+          data=''.join(''.join(lines[a-1:b]) for a,b in [[43,43],[44,58],[61,62],[63,106],[108,108],[113,120]])
+          digest=hashlib.sha256(data.encode()).hexdigest()
+          print('RENDER slices='+digest)
+          assert digest=='c7c240c57d9a1bbaf94af43f14b994134efa0f45ecf495c8a5b8687bfc1f7029'
+          PY
+          ./gradle-8.13/bin/gradle --no-daemon --max-workers=2 --console=plain testDebugUnitTest --tests cm.naxa.collect.HomeRenderTest.pasteFullCodeOnHome
+          test -s build/render/synthetic.png
+          sha256sum build/render/synthetic.png
+          cp build/render/synthetic.png "$GITHUB_WORKSPACE/synthetic.png"
+      - name: Only the synthetic sample
+        uses: actions/upload-artifact@v4
+        with:
+          name: collect-home-36-synthetic
+          path: synthetic.png
+          retention-days: 5
+          if-no-files-found: error
