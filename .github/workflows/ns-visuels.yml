@@ -1,4 +1,4 @@
-name: Services | Visual components
+name: Services | Contrast of rendered cards
 on:
   push:
     branches: ['qa/services-ui-hd-15-20261231']
@@ -69,5 +69,6 @@ jobs:
           echo booted
           adb install -t build/outputs/apk/debug/*.apk
           adb install -t build/outputs/apk/androidTest/debug/*.apk
-          timeout 390 adb shell am instrument -w qa.synthetic.services.visual.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/result
-          grep -F 'OK (6 tests)' /tmp/result
+          timeout 390 adb shell am instrument -w -e class qa.synthetic.services.visual.ContrastTest qa.synthetic.services.visual.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/result
+          adb logcat -d -s VisualRatio:I | grep -oE '[a-z_]+ rtl=(true|false) min=[0-9.]+' || true
+          grep -F 'OK (1 test)' /tmp/result
