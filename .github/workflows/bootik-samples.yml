@@ -71,7 +71,7 @@ jobs:
             echo no | avdmanager create avd -f -n "sample$api" --path "$ANDROID_AVD_HOME/sample$api.avd" -k "system-images;android-$api;default;x86_64" --device pixel_2 > /tmp/avd.log 2>&1 || { tail -3 /tmp/avd.log; exit 1; }
             sed -i -e 's/^hw.lcd.width *=.*/hw.lcd.width=540/' -e 's/^hw.lcd.height *=.*/hw.lcd.height=960/' -e 's/^hw.lcd.density *=.*/hw.lcd.density=210/' "$ANDROID_AVD_HOME/sample$api.avd/config.ini"
             "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx "sample$api"
-            cmd=("$ANDROID_HOME/emulator/emulator" -avd "sample$api" -port 5554 -memory 2048 -cores 3 -no-snapshot -no-metrics -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -camera-back none -camera-front none)
+            cmd=("$ANDROID_HOME/emulator/emulator" -avd "sample$api" -port 5554 -memory 2048 -cores 4 -no-snapshot -no-metrics -no-window -no-audio -no-boot-anim -gpu swiftshader -feature -Vulkan -camera-back none -camera-front none)
             adb start-server
             if test -r /dev/kvm && test -w /dev/kvm; then
               "${cmd[@]}" >/tmp/sim.log 2>&1 &
@@ -120,6 +120,10 @@ jobs:
               sha256sum --check "/tmp/$project.sha256"
               adb install -t "/tmp/$project-ui.apk"
               adb install -t "/tmp/$project-spec.apk"
+              # AOT on disposable sample packages only. No device policy changes.
+              for pkg in cm.naxa.bootik cm.naxa.bootik.test; do
+                timeout 200s adb shell cmd package compile -f -m speed "$pkg" | grep -E 'Success|Failure' || echo 'TRACE compile not confirmed'
+              done
               class=OverlayJourney18Test
               if [[ "$project" == dialogs ]]; then class=ModalSamples; fi
 
@@ -129,12 +133,25 @@ jobs:
                 adb shell settings put global animator_duration_scale "$scale"
                 adb shell settings get global animator_duration_scale | tr -d '\r' | grep -Eq "^$scale([.]0+)?$"
                 adb shell pm clear cm.naxa.bootik | grep Success
-                if timeout 220s adb shell am instrument -w -e class "cm.naxa.bootik.$class#$case" cm.naxa.bootik.test/androidx.test.runner.AndroidJUnitRunner > /tmp/result 2>&1 && grep -q '^OK (1 test)' /tmp/result; then
+                adb logcat -c
+                if timeout 245s adb shell am instrument -w -e class "cm.naxa.bootik.$class#$case" cm.naxa.bootik.test/androidx.test.runner.AndroidJUnitRunner > /tmp/result 2>&1 && grep -q '^OK (1 test)' /tmp/result; then
                   echo "RESULT $api $case PASS"
                 else
                   failures=$((failures+1))
                   echo "RESULT $api $case FAILED"
                   grep -E 'OverlayJourney18Test.kt:|ModalSamples.kt:|Exception|AssertionError|Process crashed|INSTRUMENTATION_FAILED|Expected|actual' /tmp/result | head -8 | cut -c1-180 || true
+                  adb logcat -d -b crash -b main -b system -v brief | python3 -c '
+          import sys,re
+          rows=sys.stdin.read().splitlines()
+          for k in ["ANR in cm.naxa.bootik","Input dispatching timed out","Fatal signal","failed to attach","FATAL EXCEPTION","ProcessRecord","has died","timeout executing service","start timeout","not responding","dex2oat","SIGILL","SIGSEGV","SIGABRT","EGL_BAD","Out of memory","am_crash","Low memory","instrumentation failed"]:
+              if any(k.lower() in r.lower() for r in rows): print("TRACE",k)
+          sym=set()
+          for line in rows:
+              if any(k in line for k in ["AndroidRuntime","TestRunner","FATAL","crash_dump","DEBUG","ActivityManager"]):
+                  sym.update(re.findall(r"(?:androidx?\.|java\.|kotlin\.|org\.junit\.|cm\.naxa\.bootik\.)[a-zA-Z0-9_.$]+(?:Exception|Error|Failure)\b|lib[A-Za-z0-9_-]+\.so",line))
+          for s in sorted(sym)[:14]:print("TRACE",s)
+          '
+                  if grep -q 'Process crashed' /tmp/result; then exit 1; fi
                 fi
               done
               adb uninstall cm.naxa.bootik.test
