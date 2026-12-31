@@ -1,0 +1,1 @@
+Synthetic-only validation. The 369-byte generic date/cursor excerpt was read at the audited checkpoint (source blob 3586cd880c8b70e6ceeec87c0a7ac4ccd76a0bc9, lines 94–100 inclusive). No application integration, identity, API, model, service, or notification is exercised. No claims about product performance or transport.
