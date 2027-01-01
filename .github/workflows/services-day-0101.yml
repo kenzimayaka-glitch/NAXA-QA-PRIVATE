@@ -335,4 +335,6 @@ jobs:
           }
           EOF
           sha256sum gradle.zip src/main/java/studio/day/Day.kt
+          echo '7a83308d0fb1ba974abd4b05791f3d29dd2d59c5018c8102c1d93eaea2df2ef0  src/main/java/studio/day/Day.kt' | sha256sum -c -
+          export JAVA_TOOL_OPTIONS="-XX:ActiveProcessorCount=2"
           ./gradle-9.9.4/bin/gradle --max-workers=1 --no-daemon --console=plain testDebugUnitTest || { grep -oh '<failure message=.*' build/test-results/testDebugUnitTest/*.xml | cut -c1-300; exit 1; }
