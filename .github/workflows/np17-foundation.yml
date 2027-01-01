@@ -9,12 +9,22 @@ jobs:
   synthetic:
     if: github.repository == 'kenzimayaka-glitch/NAXA-QA-PRIVATE' && github.event.repository.private == false
     runs-on: ubuntu-24.04
-    timeout-minutes: 23
+    timeout-minutes: 14
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           sparse-checkout: qa/np17-foundation
           persist-credentials: false
-      - name: Validate accessibility events on a synthetic API 35 device
+      - name: Check sample navigation and calendar presentation
         working-directory: qa/np17-foundation
-        run: bash floor.sh
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          echo '5fb6af0c63ed27d6665ba47085909770ea7f7b75509b51aa54fae46acb4d2c76  src/main/java/sample/preview/Dispensary.kt' | sha256sum -c -
+          echo 'bced1b3cbd8c2b3f65630e7716eb0c306380b0797196ef61181911010e526ac7  src/main/java/sample/preview/ReadingCalendar.kt' | sha256sum -c -
+          sdkmanager 'platforms;android-37.2' >"$RUNNER_TEMP/sdk" 2>&1
+          curl -fsSL https://services.gradle.org/distributions/gradle-9.9.4-bin.zip -o "$RUNNER_TEMP/tool.zip"
+          echo "b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b  $RUNNER_TEMP/tool.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/tool.zip" -d "$RUNNER_TEMP"
+          "$RUNNER_TEMP/gradle-9.9.4/bin/gradle" --no-daemon --no-build-cache --max-workers=2 --console=plain versions testDebugUnitTest --tests '*PanelTest*'

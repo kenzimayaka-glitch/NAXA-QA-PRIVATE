@@ -89,11 +89,25 @@ internal fun StationBar(
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val narrow = maxWidth < 48.dp * points.size
                 val cell = maxOf(48.dp, maxWidth / points.size)
-                val canLabel = font <= 1.25f && cell >= 64.dp
+                val labelStyle = MaterialTheme.typography.labelSmall.copy(
+                    hyphens=androidx.compose.ui.text.style.Hyphens.Auto,
+                    lineBreak=androidx.compose.ui.text.style.LineBreak.Paragraph)
+                val layout=androidx.compose.ui.text.rememberTextMeasurer()
+                val textRoom=with(LocalDensity.current) { (cell-3.dp).roundToPx() }
+                val canLabel = font <= 1.45f && cell >= 56.dp && points.all {
+                    !layout.measure(it.label,style=labelStyle,maxLines=3,
+                        constraints=Constraints(maxWidth=textRoom)).hasVisualOverflow
+                }
                 val x by animateDpAsState(cell * current.coerceIn(points.indices), tween(ms),label="Location")
                 val horizontal = rememberScrollState()
                 LaunchedEffect(cell,current,narrow) {
                     if (narrow && current in points.indices) horizontal.scrollTo((horizontal.maxValue * current.toFloat() / (points.size-1).coerceAtLeast(1)).roundToInt())
+                }
+                Column {
+                if(!canLabel && current in points.indices) {
+                    Text(points[current].label,Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=3.dp)
+                        .testTag("selected_waypoint").clearAndSetSemantics {},
+                        textAlign=TextAlign.Center,color=colors.onSurface,style=labelStyle)
                 }
                 Box(if (narrow) Modifier.horizontalScroll(horizontal) else Modifier.fillMaxWidth()) {
                     if (current in points.indices) Spacer(Modifier.offset(x + (cell - 28.dp) / 2)
@@ -118,10 +132,11 @@ internal fun StationBar(
                                         tint=if(centre) colors.onPrimary else if(active) colors.primary else colors.onSurface)
                                 }
                                 if(canLabel) Text(item.label,Modifier.clearAndSetSemantics{}.padding(horizontal=1.dp),
-                                    textAlign=TextAlign.Center,color=colors.onSurface,style=MaterialTheme.typography.labelSmall)
+                                    textAlign=TextAlign.Center,color=colors.onSurface,style=labelStyle)
                             }
                         }
                     }
+                }
                 }
             }
         }
