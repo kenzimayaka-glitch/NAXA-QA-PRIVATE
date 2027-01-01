@@ -1,4 +1,4 @@
-name: ZippLe UI • Candidat Android complet depuis la source publique vérifiée
+name: ZippLe UI • Retour interactif des deux bords et interruption
 on:
   push:
     branches: ['qa/zipple-ux-0101']
@@ -19,32 +19,6 @@ jobs:
           cd "$work"
           export JAVA_HOME="$JAVA_HOME_17_X64"
           export PATH="$JAVA_HOME/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
-          python3 - <<'PY'
-          from urllib.request import urlopen
-          from urllib.error import HTTPError
-          import json
-          try:
-           with urlopen('https://api.github.com/repos/audreymendomo23-netizen/FAMILLE-NAXA',timeout=20) as response:
-            info=json.load(response)
-          except HTTPError as err:
-           print("AUDREY_METADATA_UNAVAILABLE",err.code)
-           raise SystemExit(10)
-          if info.get("private") is not False or info.get("visibility")!="public" or info.get('full_name')!="audreymendomo23-netizen/FAMILLE-NAXA":
-           raise SystemExit("No anonymous public source")
-          print("Public repository verified")
-          PY
-          export GIT_TERMINAL_PROMPT=0
-          revision=72e7940b982b1afaeb1862baf05d9d1e6778bb8d
-          git init -q source
-          git -C source remote add origin https://github.com/audreymendomo23-netizen/FAMILLE-NAXA.git
-          git -C source sparse-checkout init --no-cone
-          git -C source sparse-checkout set --no-cone '/apps/android/zipple/src/' '/apps/android/zipple/edition/' '/apps/web/zipple/public/zipple-dining/' '/packages/core-android/src/main/'
-          git -C source -c credential.helper= fetch --depth=1 --filter=blob:none --no-tags origin "$revision"
-          git -C source checkout -q --detach FETCH_HEAD
-          test "$(git -C source rev-parse HEAD)" = "$revision"
-          test "$(git -C source rev-parse HEAD^{tree})" = "d9616da5912cc84b7bfc2116c676d7a9613af358"
-          echo "ZippLe source: $revision"
-          python3 source/apps/android/zipple/edition/assemble-source.py "$work/candidate"
           sdkmanager 'platforms;android-37.2' 'build-tools;37.0.0' >sdk.log 2>&1 || { tail -c 400 sdk.log; exit 1; }
           test -s "$ANDROID_HOME/platforms/android-37.2/android.jar"
           curl -fsSL https://services.gradle.org/distributions/gradle-9.9.4-bin.zip -o g.zip
@@ -53,14 +27,500 @@ jobs:
           sha256sum g.zip
           unzip -q g.zip
           export PATH="$work/gradle-9.9.4/bin:$PATH"
-          
-          cd "$work/candidate"
-          sha256sum --quiet -c inputs.sha256
-          gradle -Dorg.gradle.internal.http.connectionTimeout=90000 -Dorg.gradle.internal.http.socketTimeout=140000 --console=plain --no-daemon --max-workers=2 resolvedUi assembleRelease assembleDebug testDebugUnitTest --tests cm.naxa.zipple.ZippleNavigationPolicyTest --tests cm.naxa.zipple.EditionRulesTest --tests cm.naxa.zipple.EditionStacksTest >"$work/log" 2>&1 || {
-            grep -E '^e: |^Execution failed|Could not resolve|^Build file |^  Line |^> [[:alpha:]]|^  +[>]' "$work/log"|grep -v '^> Task'|head -32|cut -c1-195||true
-            exit 1
+          cat > settings.gradle.kts <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = "ZippLe"
+          EOF
+          printf 'android.useAndroidX=true\norg.gradle.jvmargs=-Xmx3800m\nkotlin.compiler.execution.strategy=in-process\n' >gradle.properties
+          cat >build.gradle.kts <<'ENDGRADLE'
+          plugins {
+              id("com.android.application") version "9.7.0-alpha03"
+              id("org.jetbrains.kotlin.plugin.compose") version "2.5.20-Beta1"
+              id("org.jetbrains.kotlin.plugin.serialization") version "2.5.20-Beta1"
+              id("com.google.devtools.ksp") version "2.3.16"
           }
-          grep -E 'UI_MODULE androidx.(navigation3:navigation3-ui|compose.animation:animation-android):|BUILD SUCCESSFUL' "$work/log"
-          sha256sum build/outputs/apk/release/*.apk
-          "$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging build/outputs/apk/release/*.apk|grep -E '^(package:|application-label:|sdkVersion:|targetSdkVersion:|launchable-activity:)'|cut -c1-142
+          android {
+              namespace = "cm.naxa.zipple"
+              compileSdk { version = release(37) { minorApiLevel = 2 } }
+              defaultConfig {
+                  applicationId = "cm.naxa.zipple"
+                  minSdk = 26
+                  targetSdk = 35
+                  versionCode = 13
+                  versionName = "1.0.7"
+                  testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+              }
+              testOptions {
+                  unitTests.isIncludeAndroidResources = true
+                  unitTests.all { t ->
+                      t.maxHeapSize="2800m"
+                      t.systemProperty("robolectric.dependency.repo.url","https://repo.maven.apache.org/maven2")
+                  }
+              }
+              buildFeatures { compose = true; buildConfig = true }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+          }
+          dependencies {
+              testImplementation("junit:junit:4.13.2")
+              testImplementation("org.robolectric:robolectric:4.16.1")
+              testImplementation("androidx.compose.ui:ui-test-junit4:1.14.0-alpha03")
+              testImplementation("androidx.test.ext:junit:1.3.0")
+              androidTestImplementation("androidx.compose.ui:ui-test-junit4:1.14.0-alpha03")
+              androidTestImplementation("androidx.test.ext:junit:1.3.0")
+              androidTestImplementation("androidx.test:runner:1.7.0")
+              debugImplementation("androidx.compose.ui:ui-test-manifest:1.14.0-alpha03")
+              implementation(platform("androidx.compose:compose-bom-alpha:2026.12.00"))
+              listOf("ui:ui","foundation:foundation","animation:animation","animation:animation-core","animation:animation-graphics","runtime:runtime-saveable").forEach {
+                  implementation("androidx.compose.$it:1.14.0-alpha03")
+              }
+              implementation("androidx.navigation3:navigation3-runtime:1.3.0-alpha07")
+              implementation("androidx.navigation3:navigation3-ui:1.3.0-alpha07")
+              implementation("androidx.compose.material3:material3:1.6.0-alpha03")
+              implementation("androidx.compose.material3.adaptive:adaptive:1.4.0-alpha03")
+              implementation("androidx.activity:activity-compose:1.14.0-alpha03")
+              implementation("androidx.lifecycle:lifecycle-runtime-compose:2.12.0-rc01")
+              implementation("androidx.savedstate:savedstate:1.6.0-rc01")
+              implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+              implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
+              implementation("androidx.room:room-runtime:2.8.5")
+              ksp("androidx.room:room-compiler:2.8.5")
+              implementation("androidx.work:work-runtime-ktx:2.12.0")
+              implementation("androidx.fragment:fragment-ktx:1.9.2")
+              implementation("com.google.zxing:core:3.5.3")
+              implementation("com.google.mlkit:text-recognition:16.0.1")
+              implementation("com.google.android.gms:play-services-auth:22.0.0")
+              implementation("com.google.firebase:firebase-messaging:24.1.2")
+          }
+          tasks.register("resolvedUi") {
+              val dep = configurations.named("releaseRuntimeClasspath").map { it.incoming.resolutionResult.allComponents.map { c -> c.id.displayName } }
+              doLast { dep.get().sorted().filter { it.startsWith("androidx.") || it.startsWith("org.jetbrains.kotlin") }.forEach { println("UI_MODULE " + it) } }
+          }
+          ENDGRADLE
+          mkdir -p src/main/java
+          echo '<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application android:label="UI" android:allowBackup="false"/></manifest>' > src/main/AndroidManifest.xml
+          cat >src/main/java/ZippleEdition.kt <<'KT'
+          package cm.naxa.zipple
+          
+          import android.animation.ValueAnimator
+          import androidx.compose.animation.core.animateFloatAsState
+          import androidx.compose.animation.core.tween
+          import androidx.compose.foundation.*
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.foundation.selection.selectable
+          import androidx.compose.foundation.selection.selectableGroup
+          import androidx.compose.foundation.shape.RoundedCornerShape
+          import androidx.compose.material3.*
+          import androidx.compose.runtime.*
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.draw.clip
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.platform.LocalDensity
+          import androidx.compose.ui.platform.testTag
+          import androidx.compose.ui.semantics.*
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.text.style.TextAlign
+          import androidx.compose.ui.unit.*
+          
+          internal val mandarin = Color(0xFFF56202)
+          
+          @Composable internal fun editionMotion() = ValueAnimator.areAnimatorsEnabled() &&
+              (androidx.compose.ui.platform.LocalContext.current.getSystemService(android.content.Context.ACCESSIBILITY_SERVICE) as? android.view.accessibility.AccessibilityManager)?.isTouchExplorationEnabled != true
+          
+          internal data class EditionTab(
+              val key:String, val label:String, val short:String = label, val enabled:Boolean = true
+          )
+          
+          /** Selection and the service shortcut are two independent signals. At large type
+           * keep the type scale and reveal the selected destination without clipping it. */
+          @Composable internal fun EditionDock(
+              tabs: List<EditionTab>, current:String, tag:String,
+              icon:@Composable (String,Boolean)->Unit, choose:(String)->Unit
+          ) {
+              if(tabs.isEmpty()) return
+              val density = LocalDensity.current
+              val motion = editionMotion()
+              val scroll = rememberScrollState()
+              val ink = MaterialTheme.colorScheme.onSurface
+              Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)) {
+                  HorizontalDivider()
+                  BoxWithConstraints(Modifier.fillMaxWidth()) {
+                      val slot = maxOf(maxWidth / tabs.size, 66.dp * density.fontScale.coerceAtLeast(1f))
+                      val selected = tabs.indexOfFirst { it.key==current }
+                      val left = with(density){ (slot * selected - (maxWidth-slot)/2).roundToPx().coerceAtLeast(0) }
+                      LaunchedEffect(selected,left,scroll.maxValue) {
+                          if(selected>=0 && scroll.maxValue>0 && scroll.maxValue<Int.MAX_VALUE) {
+                              if(motion)scroll.animateScrollTo(left.coerceAtMost(scroll.maxValue))
+                              else scroll.scrollTo(left.coerceAtMost(scroll.maxValue))
+                          }
+                      }
+                      Row(Modifier.fillMaxWidth().horizontalScroll(scroll).selectableGroup()) {
+                          tabs.forEachIndexed { index, tab ->
+                              key(tab.key) {
+                                  val active = tab.key==current
+                                  val hero = index==2 && tabs.size==5
+                                  val extent by animateFloatAsState(if(active)1f else 0f,
+                                      animationSpec=tween(if(motion)175 else 0),label="destination")
+                                  Column(
+                                      Modifier.width(slot).heightIn(min=60.dp).testTag(tag+tab.key)
+                                          .selectable(active,enabled=tab.enabled,role=Role.Tab){
+                                              if(tab.enabled)choose(tab.key)
+                                          }.semantics { contentDescription=tab.label },
+                                      horizontalAlignment=Alignment.CenterHorizontally
+                                  ) {
+                                      Box(Modifier.width(38.dp*extent).height(3.dp).background(ink))
+                                      Box(Modifier.padding(top=4.dp).size(46.dp,32.dp)
+                                          .clip(RoundedCornerShape(16.dp))
+                                          .background(when{ !tab.enabled->ink.copy(alpha=.08f)
+                                              hero->mandarin
+                                              else->Color.Transparent }),contentAlignment=Alignment.Center){
+                                          CompositionLocalProvider(LocalContentColor provides
+                                              if(!tab.enabled)ink.copy(alpha=.58f) else if(hero)Color.Black else ink) {
+                                              Box(Modifier.clearAndSetSemantics{}) { icon(tab.key,active) }
+                                          }
+                                      }
+                                      Text(tab.short,Modifier.padding(horizontal=2.dp,vertical=3.dp).clearAndSetSemantics{},
+                                          color=if(tab.enabled)ink else ink.copy(alpha=.68f),
+                                          style=MaterialTheme.typography.labelMedium,
+                                          fontWeight=if(active)FontWeight.Bold else FontWeight.Normal,
+                                          textAlign=TextAlign.Center,letterSpacing=0.sp)
+                                  }
+                              }
+                          }
+                      }
+                  }
+              }
+          }
+          
+          @Composable internal fun EditionTitle(eyebrow:String,title:String,detail:String="",modifier:Modifier=Modifier){
+              Column(modifier.fillMaxWidth().padding(vertical=10.dp).semantics(mergeDescendants=true){heading()}) {
+                  Row(verticalAlignment=Alignment.CenterVertically){
+                      Box(Modifier.size(23.dp,4.dp).background(mandarin))
+                      if(eyebrow.isNotBlank())Text(eyebrow,Modifier.padding(start=10.dp),style=MaterialTheme.typography.labelLarge)
+                  }
+                  Text(title,Modifier.padding(top=4.dp),style=MaterialTheme.typography.headlineMedium,
+                      fontWeight=FontWeight.Bold,color=MaterialTheme.colorScheme.onSurface)
+                  if(detail.isNotBlank()&&detail!=title)Text(detail,style=MaterialTheme.typography.bodyLarge)
+              }
+          }
+          
+          /** Same layout in the customer menu and in the editor. An absent price
+           * stays absent. The renderer does not infer stock from a draft. */
+          @Composable internal fun EditionDish(
+              name:String, section:String, price:String?, detail:String,
+              photo:@Composable ()->Unit={}, footer:@Composable ()->Unit={}
+          ){
+              Column(Modifier.fillMaxWidth().testTag("edition-dish")){
+                  HorizontalDivider()
+                  Column(Modifier.padding(vertical=12.dp).semantics(mergeDescendants=true){heading()}){
+                      if(section.isNotBlank())Text(section,style=MaterialTheme.typography.labelLarge)
+                      BoxWithConstraints(Modifier.fillMaxWidth()){
+                          val large = LocalDensity.current.fontScale>=1.35f || maxWidth<320.dp || (price?.length?:0)>13
+                          if(large) {
+                              Column {
+                                  Text(name,style=MaterialTheme.typography.headlineSmall)
+                                  if(price!=null)Text(price,style=MaterialTheme.typography.titleMedium)
+                              }
+                          }else Row(verticalAlignment=Alignment.CenterVertically){
+                              Text(name,Modifier.weight(1f).padding(end=12.dp),style=MaterialTheme.typography.headlineSmall)
+                              if(price!=null)Text(price,style=MaterialTheme.typography.titleMedium)
+                          }
+                      }
+                      if(detail.isNotBlank())Text(detail,Modifier.padding(top=4.dp),style=MaterialTheme.typography.bodyMedium)
+                  }
+                  photo()
+                  footer()
+              }
+          }
+          
+          @Composable internal fun EditionLine(title:String,summary:String="",enabled:Boolean=true,open:()->Unit){
+              Column(Modifier.fillMaxWidth()){
+                  HorizontalDivider()
+                  Row(Modifier.fillMaxWidth().heightIn(min=60.dp).clickable(enabled=enabled,role=Role.Button,onClick=open)
+                      .padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
+                      Text(title,Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
+                      if(summary.isNotEmpty())Text(summary,Modifier.padding(start=6.dp),style=MaterialTheme.typography.labelLarge)
+                      Text(if(androidx.compose.ui.platform.LocalLayoutDirection.current==LayoutDirection.Rtl)"‹" else "›",
+                          Modifier.padding(start=12.dp).clearAndSetSemantics{},style=MaterialTheme.typography.headlineSmall)
+                  }
+              }
+          }
+          KT
+          cat >src/main/java/ZippleStacks.kt <<'KT'
+          package cm.naxa.zipple
+          
+          import androidx.compose.runtime.*
+          
+          /** Only carries screen keys. No route arguments, account data or credentials. */
+          @Stable internal class EditionStacks<T:Any>(private val home:T) {
+              private var root by mutableStateOf(home)
+              private var paths by mutableStateOf(mapOf(home to listOf(home)))
+              var allowed by mutableStateOf(setOf(home))
+                  private set
+              private var roots by mutableStateOf(setOf(home))
+              val selected get()=root
+              val path get()=paths[root]?:listOf(home)
+              val top get()=path.last()
+              fun reconcile(granted:Set<T>, primary:List<T>) {
+                  val next=primary.filterTo(mutableSetOf()) { it in granted } + home
+                  allowed=granted.toSet()
+                  roots=next
+                  paths=paths.filterKeys { it in next }.mapValues { (r,p) ->
+                      p.filter { it in granted && (it !in next || it==r) }.ifEmpty { listOf(r) }
+                  }
+                  if(root !in next || root !in paths) root=home
+              }
+              fun select(next:T) {
+                  if(next !in roots || next !in allowed)return
+                  if(root==next || next !in paths)paths=paths+(next to listOf(next))
+                  root=next
+              }
+              fun open(next:T) {
+                  if(next !in allowed)return
+                  if(next in roots){
+                      root=next
+                      paths=paths+(next to listOf(next))
+                  }else{
+                      val at=path.indexOf(next)
+                      paths=paths+(root to if(at<0)path+next else path.take(at+1))
+                  }
+              }
+              fun pop(){
+                  if(path.size>1)paths=paths+(root to path.dropLast(1))
+                  else { root=home;paths=paths+(home to listOf(home)) }
+              }
+              fun trailFor(display:T,granted:Set<T>):List<T> {
+                  val safe=path.filter{it in granted}
+                  if(safe.lastOrNull()!=display || display !in granted)return listOf(display)
+                  return if(safe.first()!=home && home in granted)listOf(home)+safe else safe
+              }
+          }
+          KT
+          cat >src/main/java/ZippleEditionScene.kt <<'KT'
+          package cm.naxa.zipple
+          
+          import androidx.compose.animation.*
+          import androidx.compose.animation.core.tween
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.runtime.*
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.platform.LocalLayoutDirection
+          import androidx.compose.ui.unit.LayoutDirection
+          import androidx.compose.ui.unit.IntOffset
+          import androidx.navigationevent.NavigationEvent
+          import kotlin.math.roundToInt
+          import androidx.navigation3.runtime.NavEntry
+          import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
+          import androidx.navigation3.ui.NavDisplay
+          
+          /** A change of grants destroys the outgoing hierarchy before the next draw. */
+          @Composable internal fun <T:Any> EditionScene(
+              trail:List<T>,allowed:Set<T>,drawer:Boolean,onBack:()->Unit,content:@Composable (T)->Unit
+          ) {
+              val visible=trail.last()
+              if(visible !in allowed)return
+              val current by rememberUpdatedState(visible)
+              val grants by rememberUpdatedState(allowed)
+              val blocked by rememberUpdatedState(drawer)
+              val commit by rememberUpdatedState(onBack)
+              val render by rememberUpdatedState(content)
+              val motion=editionMotion()
+              val sign=if(LocalLayoutDirection.current==LayoutDirection.Rtl)-1 else 1
+              val entries=if(drawer)listOf(visible) else trail.filter{it in allowed}.distinct()
+              val still=EnterTransition.None togetherWith ExitTransition.None
+              key(allowed) {
+                  NavDisplay(
+                      backStack=entries, modifier=Modifier.fillMaxSize(),
+                      entryDecorators=listOf(rememberSaveableStateHolderNavEntryDecorator()),
+                      onBack={ if(!blocked && current==visible && visible in grants)commit() },
+                      transitionSpec={
+                          if(motion)(slideInHorizontally(tween(215)){sign*it/8}+fadeIn(tween(170))) togetherWith fadeOut(tween(95)) else still
+                      },
+                      popTransitionSpec={
+                          if(motion)fadeIn(tween(145)) togetherWith (slideOutHorizontally(tween(190)){sign*it/6}+fadeOut(tween(165))) else still
+                      },
+                      predictivePopTransformSpec={ event ->
+                          MutableContentTransform {
+                              initialContentTransform { size ->
+                                  if(motion){
+                                      val edge=event()
+                                      val fraction=edge.progress.let{if(it.isFinite())it.coerceIn(0f,1f) else 0f}
+                                      val direction=when(edge.swipeEdge){
+                                          NavigationEvent.EDGE_LEFT->1
+                                          NavigationEvent.EDGE_RIGHT->-1
+                                          else->sign
+                                      }
+                                      offset=IntOffset((size.width*.085f*direction*fraction).roundToInt(),0)
+                                      scale=1f-.045f*fraction
+                                      alpha=1f-.12f*fraction
+                                  }
+                              }
+                          }
+                      },
+                      entryProvider={ dest -> NavEntry(dest) {
+                          // Never launch work or display another account's retained state in a preview.
+                          if(dest==current && dest in grants)render(dest)
+                          else Box(Modifier.fillMaxSize())
+                      }}
+                  )
+              }
+          }
+          KT
+          cat >src/main/java/ZippleEditionPath.kt <<'KT'
+          package cm.naxa.zipple
+          
+          import androidx.compose.runtime.*
+          import androidx.navigation3.runtime.NavKey
+          import androidx.navigation3.runtime.rememberNavBackStack
+          import kotlinx.serialization.Serializable
+          
+          /** Save only a screen name. The live projection always has priority over
+           * restored names, including the frame immediately following a revocation. */
+          @Serializable internal data class EditionKey(val screen:String):NavKey
+          
+          @Composable internal fun EditionPath(
+              path:List<String>, visible:Set<String>, drawer:Boolean,
+              pop:()->Unit, render:@Composable (String)->Unit
+          ){
+              val target=path.filter { it in visible }.distinct().map(::EditionKey)
+              if(target.isEmpty() || target.last().screen!=path.last()) return
+              val current by rememberUpdatedState(target)
+              val grants by rememberUpdatedState(visible)
+              val stack=rememberNavBackStack(*target.toTypedArray())
+              // A restored stack may belong to a role which is no longer present.
+              val ready=stack.toList()==target
+              SideEffect {
+                  if(!ready) {
+                      stack.clear()
+                      stack.addAll(target)
+                  }
+              }
+              val safe=if(ready)stack.filterIsInstance<EditionKey>() else target
+              EditionScene(safe,visible.mapTo(mutableSetOf(),::EditionKey),drawer,{
+                  if(current==target && target.last().screen in grants)pop()
+              }){ key->if(key.screen in grants)render(key.screen) }
+          }
+          KT
+          mkdir -p src/test/java
+          cat >src/test/java/EditionGestureTest.kt <<'TEST'
+          package cm.naxa.zipple
+          
+          import androidx.activity.ComponentActivity
+          import androidx.compose.foundation.background
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.runtime.*
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.platform.LocalContext
+          import androidx.compose.ui.platform.testTag
+          import androidx.compose.ui.test.*
+          import androidx.compose.ui.test.junit4.v2.createComposeRule
+          import androidx.compose.ui.test.junit4.StateRestorationTester
+          import androidx.navigationevent.*
+          import org.junit.Assert.*
+          import org.junit.Rule
+          import org.junit.Test
+          
+          @org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
+          @org.robolectric.annotation.Config(sdk=[26,35],qualifiers="w390dp-h800dp-mdpi")
+          class EditionGestureTest {
+              @get:Rule val ui=createComposeRule()
+          
+              @Test fun cancelCommitAndRevoke() {
+                  val input=DirectNavigationEventInput()
+                  val m=EditionStacks("first").apply{reconcile(setOf("first","second"),listOf("first"));open("second")}
+                  var calls=0
+                  val state=StateRestorationTester(ui)
+                  state.setContent{
+                      val context=LocalContext.current
+                      val dispatcher=generateSequence(context as android.content.Context?){
+                          (it as? android.content.ContextWrapper)?.baseContext
+                      }.filterIsInstance<ComponentActivity>().first().navigationEventDispatcher
+                      DisposableEffect(dispatcher) {
+                          dispatcher.addInput(input)
+                          onDispose { dispatcher.removeInput(input) }
+                      }
+                      EditionPath(m.trailFor(m.top,m.allowed),m.allowed,false,{calls++;m.pop()}) { page ->
+                          Box(Modifier.fillMaxSize().background(Color.White).testTag(page))
+                      }
+                  }
+                  ui.onNodeWithTag("second").assertIsDisplayed()
+                  state.emulateSavedInstanceStateRestore()
+                  ui.onNodeWithTag("second").assertIsDisplayed()
+                  fun bounds()=ui.onNodeWithTag("second").fetchSemanticsNode().boundsInRoot
+                  val original=bounds()
+                  fun move(edge:Int,amount:Float){
+                      ui.runOnUiThread{
+                          input.backStarted(NavigationEvent(swipeEdge=edge,progress=0f))
+                      }
+                      ui.mainClock.advanceTimeBy(48)
+                      ui.runOnUiThread{input.backProgressed(NavigationEvent(swipeEdge=edge,progress=amount))}
+                      ui.mainClock.advanceTimeBy(96)
+                  }
+                  fun settle(){
+                      ui.mainClock.advanceTimeBy(1400)
+                      ui.mainClock.autoAdvance=true
+                      ui.waitForIdle()
+                  }
+                  val motion=android.animation.ValueAnimator.areAnimatorsEnabled()
+                  ui.mainClock.autoAdvance=false
+                  move(NavigationEvent.EDGE_LEFT,.70f)
+                  val left=bounds()
+                  ui.runOnUiThread{input.backCancelled()}
+                  settle()
+                  assertEquals("second",m.top)
+                  assertEquals(0,calls)
+                  assertEquals(original,bounds())
+                  ui.mainClock.autoAdvance=false
+                  move(NavigationEvent.EDGE_RIGHT,.70f)
+                  val right=bounds()
+                  ui.runOnUiThread{ input.backCompleted() }
+                  settle()
+                  ui.onNodeWithTag("first").assertIsDisplayed()
+                  ui.onNodeWithTag("second").assertDoesNotExist()
+                  assertEquals(1,calls)
+                  ui.runOnIdle{m.open("second")}
+                  ui.onNodeWithTag("second").assertIsDisplayed()
+                  ui.mainClock.autoAdvance=false
+                  move(NavigationEvent.EDGE_LEFT,.45f)
+                  ui.runOnUiThread{m.reconcile(setOf("first"),listOf("first"))}
+                  ui.mainClock.advanceTimeBy(64)
+                  ui.onNodeWithTag("second").assertDoesNotExist()
+                  ui.runOnUiThread{input.backCompleted()}
+                  settle()
+                  ui.onNodeWithTag("first").assertIsDisplayed()
+                  assertEquals(1,calls)
+                  val report="sdk="+android.os.Build.VERSION.SDK_INT+" motion="+motion+" before="+original+" left="+left+" right="+right+" calls="+calls
+                  println(report)
+                  if(motion) {
+                      assertTrue(report,left.left>original.left+2f)
+                      assertTrue(report,right.right<original.right-2f)
+                  } else {
+                      assertEquals(original,left)
+                      assertEquals(original,right)
+                  }
+              }
+          }
+          TEST
+          sha256sum src/main/java/*.kt
+          gradle -Dorg.gradle.internal.http.connectionTimeout=90000 -Dorg.gradle.internal.http.socketTimeout=140000 --no-daemon --max-workers=2 --console=plain testDebugUnitTest > log 2>&1 && result=0 || result=$?
+          grep -E '(^[ew]:|^> |^Execution failed|^Plugin |^  Line|^Caused by:|requires |Could not |^Script |incompatible|error:|BUILD |tests completed)' log|grep -v '^> Task'|tail -20|cut -c1-210 || true
+          python3 - <<'PY'
+          import xml.etree.ElementTree as tree,glob
+          for f in glob.glob("build/test-results/testDebugUnitTest/*.xml"):
+           r=tree.parse(f)
+           for out in r.findall('system-out'):
+            for l in (out.text or '').splitlines():
+             if l.startswith('sdk='):print(l[:280])
+           for c in r.findall("testcase"):
+            error=c.find('failure')
+            print(c.get('name'),"OK" if error is None else (error.get('message') or "")[:220])
+            if error is not None:print([x.strip() for x in (error.text or '').splitlines() if 'EditionGestureTest.kt' in x or 'Caused by:' in x][:3])
+          PY
+          if [ "$result" != 0 ];then tail -28 log |cut -c1-210; fi
+          exit "$result"
           
