@@ -24,6 +24,7 @@ jobs:
           mkdir -p "$ANDROID_AVD_HOME"
           sudo chown "$(id -u):$(id -g)" /dev/kvm
           sudo chmod 600 /dev/kvm
+          sdkmanager "emulator" > "$t/install.log" 2>&1
           emulator -version|head -3 || true
           df -h /|tail -1
           emulator -accel-check
