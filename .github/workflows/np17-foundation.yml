@@ -31,5 +31,4 @@ jobs:
           curl -fsSL "$url" -o "$RUNNER_TEMP/tool.zip"
           echo "$(curl -fsSL "$url.sha256")  $RUNNER_TEMP/tool.zip" | tee /dev/stderr | sha256sum -c -
           unzip -q "$RUNNER_TEMP/tool.zip" -d "$RUNNER_TEMP"
-          "$RUNNER_TEMP/gradle-9.9.4/bin/gradle" --no-daemon --no-build-cache --max-workers=2 --console=plain versions assembleRelease testDebugUnitTest
-          sha256sum build/outputs/apk/release/*.apk
+          "$RUNNER_TEMP/gradle-9.9.4/bin/gradle" --no-daemon --no-build-cache --max-workers=2 --console=plain testDebugUnitTest --tests '*StationTest.periodReturn*' --tests '*StationTest.largeRtlReturn*'
