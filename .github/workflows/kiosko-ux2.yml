@@ -1,0 +1,21 @@
+name: KiosKo · Accès métadonnées 4034e009
+on:
+  push:
+    branches: ['ci/kiosko-ux2-20270101']
+    paths: ['.github/workflows/kiosko-ux2.yml']
+permissions: {}
+jobs:
+  isolated:
+    if: github.repository == 'kenzimayaka-glitch/NAXA-QA-PRIVATE' && github.event.repository.private == false && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - name: Anonymous metadata preflight, no source checkout
+        run: |
+          set -euo pipefail
+          status="$(curl -q -sS --max-time 20 --proto '=https' -o /dev/null -w '%{http_code}' 'https://api.github.com/repos/audreymendomo23-netizen/FAMILLE-NAXA/git/commits/4034e0096230f8a10b371989cb2e8905fe1a50aa')"
+          echo "CANDIDATE_METADATA HTTP=$status"
+          test "$status" = 200 || exit 22
+          status="$(curl -q -sS --head --max-time 20 --proto '=https' -o /dev/null -w '%{http_code}' 'https://raw.githubusercontent.com/audreymendomo23-netizen/FAMILLE-NAXA/4034e0096230f8a10b371989cb2e8905fe1a50aa/apps/android/kiosko/src/main/java/cm/naxa/kiosko/KioskoCounter.kt')"
+          echo "COUNTER_METADATA HTTP=$status"
+          test "$status" = 200 || exit 22
