@@ -191,6 +191,7 @@ jobs:
                   }
                   dump()
                   val target=ui.onNodeWithTag("slot-7-6")
+                  ui.onNodeWithTag("week-room-7").performScrollTo().assertIsDisplayed()
                   target.performScrollTo()
                   ui.waitForIdle()
                   dump()
@@ -202,7 +203,9 @@ jobs:
                   val date=bounds("week-date-6")
                   val fixed=bounds("week-room-7")
                   Assert.assertEquals(first.top.value,date.top.value,1f)
-                  Assert.assertEquals(last.left.value,date.left.value,1.5f)
+                  Assert.assertEquals(last.left.value+6f,date.left.value,1.5f)
+                  Assert.assertEquals(last.right.value-6f,date.right.value,1.5f)
+                  Assert.assertEquals((last.left.value+last.right.value)/2,(date.left.value+date.right.value)/2,1f)
                   Assert.assertEquals(room.left.value,fixed.left.value,1f)
                   Assert.assertEquals((last.top.value+last.bottom.value)/2,(fixed.top.value+fixed.bottom.value)/2,2f)
               }
