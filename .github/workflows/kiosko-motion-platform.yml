@@ -16,27 +16,6 @@ jobs:
           set -euo pipefail
           cd "$RUNNER_TEMP"
           mkdir sample && cd sample
-          cat > resolve.py <<'PY'
-          import urllib.request as u,xml.etree.ElementTree as et,hashlib,re,concurrent.futures as f
-          g='https://dl.google.com/dl/android/maven2/'
-          c='https://repo.maven.apache.org/maven2/'
-          rows="""com.android.tools.build:gradle:9.7.0-alpha03
-          org.jetbrains.kotlinx:kotlinx-coroutines-android:1.12.0-rc01""".splitlines()
-          def probe(row):
-              group,art,v=row.split(':')
-              prefix=(c if group.startswith('org.') else g)+group.replace('.','/')+'/'+art+'/'
-              try:
-                  vs=[z.text for z in et.fromstring(u.urlopen(prefix+'maven-metadata.xml',timeout=30).read()).findall('.//version')]
-                  pom=u.urlopen(prefix+v+'/'+art+'-'+v+'.pom',timeout=25).read()
-                  print('POM',row,hashlib.sha256(pom).hexdigest(),[s for s in vs if re.search('alpha|beta|rc',s,re.I)][-2:])
-                  return True
-              except Exception as e:
-                  print('UNRESOLVED',row,str(e)[:70])
-                  return False
-          with f.ThreadPoolExecutor(4) as pool: ok=list(pool.map(probe,rows))
-          assert all(ok)
-          PY
-          python3 resolve.py
           echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           sdkmanager --list | grep -E 'platforms;android-37' | head -12 || true
@@ -60,6 +39,7 @@ jobs:
             id("com.android.application") version "9.7.0-alpha03"
             id("com.android.legacy-kapt") version "9.7.0-alpha03"
             id("org.jetbrains.kotlin.android") version "2.5.20-Beta1" apply false
+            id("org.jetbrains.kotlin.plugin.serialization") version "2.5.20-Beta1"
             id("org.jetbrains.kotlin.plugin.compose") version "2.5.20-Beta1"
           }
           android {
@@ -69,7 +49,17 @@ jobs:
             buildFeatures { compose=true }
           }
           dependencies {
+            implementation("org.jetbrains.kotlinx:kotlinx-serialization-core:1.13.0")
             implementation("androidx.room:room-runtime:2.8.5")
+            implementation("androidx.room:room-ktx:2.8.5")
+            implementation("androidx.core:core-ktx:1.15.0")
+            implementation("androidx.work:work-runtime-ktx:2.9.1")
+            implementation("androidx.biometric:biometric:1.1.0")
+            implementation("androidx.fragment:fragment-ktx:1.8.5")
+            implementation("androidx.security:security-crypto:1.1.0-alpha06")
+            implementation(platform("com.google.firebase:firebase-bom:35.2.0"))
+            implementation("com.google.firebase:firebase-messaging")
+            implementation("com.google.android.gms:play-services-auth:22.0.0")
             kapt("androidx.room:room-compiler:2.8.5")
             implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.12.0-rc01")
             implementation(platform("androidx.compose:compose-bom-alpha:2026.12.00"))
@@ -81,7 +71,23 @@ jobs:
               implementation("androidx.compose.$it:1.14.0-alpha03")
             }
           }
+          tasks.register("inventory") {
+              doLast {
+                  val ids = configurations.getByName("releaseRuntimeClasspath").incoming.artifacts.artifacts
+                    .mapNotNull { it.id.componentIdentifier as? org.gradle.api.artifacts.component.ModuleComponentIdentifier }.distinct()
+                  val poms = project.dependencies.createArtifactResolutionQuery().forComponents(ids)
+                    .withArtifacts(org.gradle.maven.MavenModule::class.java,org.gradle.maven.MavenPomArtifact::class.java).execute()
+                  for (component in poms.resolvedComponents) {
+                      val id = component.id.displayName
+                      val file=component.getArtifacts(org.gradle.maven.MavenPomArtifact::class.java)
+                        .filterIsInstance<org.gradle.api.artifacts.result.ResolvedArtifactResult>().single().file
+                      file.copyTo(project.file("poms/"+id),overwrite=true)
+                  }
+                  check(ids.size == poms.resolvedComponents.size)
+              }
+          }
           END
+          mkdir poms
           echo android.useAndroidX=true > gradle.properties
           cat > src/main/java/lab/example/Screen.kt <<'END'
           package lab.example
@@ -89,9 +95,17 @@ jobs:
           import androidx.compose.material3.Text
           import androidx.navigation3.ui.NavDisplay
           import androidx.navigation3.runtime.NavEntry
+          @kotlinx.serialization.Serializable data class Page(val id:String):androidx.navigation3.runtime.NavKey
           @Composable fun Example() {
-              NavDisplay(backStack=listOf("test"), onBack={}, entryProvider={ k -> NavEntry(k){ Text(k) } })
+              NavDisplay(backStack=listOf(Page("test")), onBack={}, entryProvider={ k -> NavEntry(k, contentKey=k.id){ Text(k.id) } })
           }
           END
-          ./gradle-9.9.4/bin/gradle --no-daemon --max-workers=2 assembleRelease dependencies --configuration releaseRuntimeClasspath > build.log 2>&1 || { tail -60 build.log; exit 1; }
+          ./gradle-9.9.4/bin/gradle --no-daemon --max-workers=2 inventory assembleRelease dependencies --configuration releaseRuntimeClasspath > build.log 2>&1 || { tail -60 build.log; exit 1; }
+          python3 - <<'PY'
+          import pathlib,hashlib,xml.etree.ElementTree as et
+          for p in sorted(pathlib.Path('poms').iterdir()):
+              b=p.read_bytes()
+              a=et.fromstring(b)
+              print('LICENSE',p.name,hashlib.sha256(b).hexdigest(),','.join((x.text or '').strip() for x in a.findall('./{*}licenses/{*}license/{*}url')))
+          PY
           grep -E 'navigation3-ui:|animation-core:|BUILD SUCCESSFUL' build.log | tail -10
