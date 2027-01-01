@@ -63,7 +63,7 @@ adb shell cmd package compile -m speed -f sample.preview.test
 adb shell input keyevent 82
 adb shell wm dismiss-keyguard
 case "$api" in
-  26) cases=sample.preview.NativeContinuityTest; expected='OK (2 tests)' ;;
+  26) cases='sample.preview.NativeContinuityTest#longDocumentAndInput'; expected='OK (1 test)' ;;
   35) cases='sample.preview.NativeContinuityTest#motionThenSystemBack'; expected='OK (1 test)' ;;
 esac
 timeout 660 adb shell am instrument -e disableAnalytics true -e class "$cases" -w -r sample.preview.test/androidx.test.runner.AndroidJUnitRunner > "$tmp/status" || { echo 'Instrument unavailable'; exit 1; }

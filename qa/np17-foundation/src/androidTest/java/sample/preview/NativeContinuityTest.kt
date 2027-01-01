@@ -171,8 +171,8 @@ class NativeContinuityTest {
             val focus=LocalFocusManager.current
             CompositionLocalProvider(LocalDensity provides Density(d.density,2f)) {
                 MaterialTheme {
-                    Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().verticalScroll(state)
-                        .testTag("content")) {
+                    Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().testTag("content")
+                        .verticalScroll(state)) {
                         PhotoLead(ColorPainter(Color.DarkGray),192.dp,false,{state.value},"image") {
                             Text("Repères de lecture",Modifier.testTag("heading"))
                         }
@@ -204,8 +204,41 @@ class NativeContinuityTest {
         ui.waitUntil(60000){ keyboard() }
         input.performTextInput("abc")
         val last=ui.onNodeWithTag("finish")
-        last.performScrollTo()
+        // Observe completed IME layout before issuing the user's upward swipe.
+        val body=ui.onNodeWithTag("content")
+        fun limit()=ui.runOnUiThread {
+            val view=host.window.decorView
+            val ime=androidx.core.view.ViewCompat.getRootWindowInsets(view)!!
+                .getInsets(androidx.core.view.WindowInsetsCompat.Type.ime()).bottom
+            view.height-ime
+        }
+        var recent=0
+        var stable=0
+        ui.waitUntil(30000) {
+            val current=limit()
+            stable=if(current==recent && keyboard())stable+1 else 0
+            recent=current
+            stable>=6
+        }
+        val area=body.fetchSemanticsNode().boundsInWindow
+        val before=last.fetchSemanticsNode().positionInRoot.y
+        ui.runOnUiThread {
+            val view=host.window.decorView
+            val frame=android.graphics.Rect()
+            view.getWindowVisibleDisplayFrame(frame)
+            record("FRAME height="+view.height+" visible="+frame.top+".."+frame.bottom)
+        }
+        record("LAYOUT viewport="+area.top+".."+area.bottom+" imeTop="+limit()+" targetY="+before)
+        check(area.height>96 && keyboard())
+        body.performTouchInput {
+            val startY=minOf(height.toFloat(),recent-area.top)-14f
+            check(startY>74f)
+            swipe(androidx.compose.ui.geometry.Offset(width*.23f,startY),
+                androidx.compose.ui.geometry.Offset(width*.23f,12f),260L)
+        }
+        ui.mainClock.advanceTimeBy(900)
         ui.waitForIdle()
+        record("SWIPE targetY="+last.fetchSemanticsNode().positionInRoot.y+" keyboard="+keyboard())
         last.assertIsDisplayed().assertIsEnabled().assertHeightIsAtLeast(48.dp)
         val n=last.fetchSemanticsNode()
         val b=n.boundsInWindow

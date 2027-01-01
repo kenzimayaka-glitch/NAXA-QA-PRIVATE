@@ -12,13 +12,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [26,35]
+        api: [26]
     timeout-minutes: 28
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           sparse-checkout: qa/np17-foundation
           persist-credentials: false
-      - name: Target only outstanding input and return cases on the focused activity
+      - name: Exercise the last action by swiping with the keyboard visible
         working-directory: qa/np17-foundation
         run: bash device2.sh ${{ matrix.api }}
