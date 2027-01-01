@@ -29,21 +29,22 @@ jobs:
           echo "$(curl -fsSL "$url.sha256")  graph.zip" | sha256sum -c -
           unzip -q graph.zip
           cd "$RUNNER_TEMP"
-          url="https://services.gradle.org/distributions/gradle-8.14.3-bin.zip"
+          url="https://services.gradle.org/distributions/gradle-7.6.4-bin.zip"
           curl -fsSL "$url" -o tools.zip
           echo "$(curl -fsSL "$url.sha256")  tools.zip" | sha256sum -c -
           unzip -q tools.zip
           export ANDROID_SDK="$ANDROID_HOME"
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;35.0.0' 'ndk;21.4.7075529' >/dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-34' 'build-tools;30.0.3' 'build-tools;35.0.0' 'ndk;21.4.7075529' >/dev/null
           git init -q desk-reader
           cd desk-reader
-          sha=229212fdf5842191d0a93fc95d9ca1423b346866
+          sha=26a27dc009d5b3605e744222541f045a3c24e038
           git fetch -q --no-tags --depth=1 https://github.com/google/talkback.git "$sha"
           git checkout -q --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$sha"
-          grep -Fq 'TfPu_release_16_2' version.gradle
-          test "$(git hash-object shared.gradle)" = c783e539d04078e89ffdcfa1c22f7d0a5342db45
-          test "$(git hash-object talkback/src/main/AndroidManifest.xml)" = c873e354c26a1b7f472dd77a975a6960562ff85f
+          test "$(git hash-object build.gradle)" = 1ac051f933a4d19078f978af125068c9459f83d9
+          grep -Fq 'TfPu_release_15_1' version.gradle
+          test "$(git hash-object shared.gradle)" = 697cb3229416a94400658c93ec40d02aef8c0a8a
+          test "$(git hash-object talkback/src/main/AndroidManifest.xml)" = 93e21e91318c3ae8dc431da80987a09443a09807
           python3 - <<'PY'
           from pathlib import Path
           g=Path('shared.gradle')
@@ -72,7 +73,7 @@ jobs:
               googleCentral(p.repositories)
           }
           EOF
-          if ! "$RUNNER_TEMP/gradle-8.14.3/bin/gradle" --no-daemon --max-workers=2 --console=plain -I "$PWD/mirror.gradle" -Dorg.gradle.parallel=false :assemblePhoneDebug > "$RUNNER_TEMP/reader.log" 2>&1; then
+          if ! "$RUNNER_TEMP/gradle-7.6.4/bin/gradle" --no-daemon --max-workers=2 --console=plain -I "$PWD/mirror.gradle" -Dorg.gradle.parallel=false :assemblePhoneDebug > "$RUNNER_TEMP/reader.log" 2>&1; then
             tail -36 "$RUNNER_TEMP/reader.log"
             exit 1
           fi
@@ -82,7 +83,7 @@ jobs:
           "$tool/apksigner" verify "${builds[0]}"
           "$tool/aapt" dump badging "${builds[0]}" > "$RUNNER_TEMP/meta"
           grep -q "^package: name='com.android.talkback'" "$RUNNER_TEMP/meta"
-          grep -q "versionName='TfPu_release_16_2" "$RUNNER_TEMP/meta"
+          grep -q "versionName='TfPu_release_15_1" "$RUNNER_TEMP/meta"
           cp "${builds[0]}" "$RUNNER_TEMP/reader.apk"
           echo "Reader $sha"
           cd "$RUNNER_TEMP"
@@ -639,6 +640,6 @@ jobs:
           test "${#readers[@]}" = 1
           echo "Reader service: ${readers[0]}"
           test "${readers[0]}" = com.android.talkback/com.google.android.marvin.talkback.TalkBackService
-          trap 'adb -s emulator-5554 logcat -d -b crash -v raw | grep -Eo "(NoSuchMethodError|NoClassDefFoundError|ExceptionInInitializerError|SecurityException|Resources.NotFoundException|UnsatisfiedLinkError|NullPointerException|IllegalStateException|IllegalArgumentException|VerifyError|ClassNotFoundException|AbstractMethodError)" | sort | uniq -c || true; adb -s emulator-5554 emu kill >/dev/null 2>&1 || true' EXIT
+          trap 'adb -s emulator-5554 logcat -d -b crash -v raw | grep -Eo "(Landroid/[a-zA-Z0-9_/$]+|com[.]google[.]android[.](marvin|accessibility)[.][a-zA-Z0-9_.$]+[(][A-Za-z0-9]+[.]java:[0-9]+[)])" | head -10 || true; adb -s emulator-5554 logcat -d -b crash -v raw | grep -Eo "(NoSuchMethodError|NoClassDefFoundError|ExceptionInInitializerError|SecurityException|Resources.NotFoundException|UnsatisfiedLinkError|NullPointerException|IllegalStateException|IllegalArgumentException|VerifyError|ClassNotFoundException|AbstractMethodError)" | sort | uniq -c || true; adb -s emulator-5554 emu kill >/dev/null 2>&1 || true' EXIT
           adb -s emulator-5554 shell am instrument -w -r org.example.preview.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/report.txt"
           grep -F 'OK (1 test)' "$RUNNER_TEMP/report.txt"
