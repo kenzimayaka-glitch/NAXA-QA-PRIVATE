@@ -1,4 +1,4 @@
-name: ZippLe UI • Geste instrumenté sur horloge manuelle et versions alignées
+name: ZippLe UI • Geste sous JVM 21 et contrôle DEX Android 8
 on:
   push:
     branches: ['qa/zipple-ux-0101']
@@ -54,6 +54,7 @@ jobs:
               testOptions {
                   unitTests.isIncludeAndroidResources = true
                   unitTests.all { t ->
+                      t.javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
                       t.maxHeapSize="2800m"
                       t.systemProperty("robolectric.dependency.repo.url","https://repo.maven.apache.org/maven2")
                   }
@@ -448,6 +449,7 @@ jobs:
               @get:Rule val ui=createComposeRule()
           
               @Test fun cancelCommitAndRevoke() {
+                  println("sdk="+android.os.Build.VERSION.SDK_INT+" JDK="+System.getProperty("java.version"))
                   val input=DirectNavigationEventInput()
                   val m=EditionStacks("first").apply{reconcile(setOf("first","second"),listOf("first"));open("second")}
                   var calls=0
@@ -498,6 +500,7 @@ jobs:
                   ui.mainClock.autoAdvance=false
                   move(NavigationEvent.EDGE_LEFT,.70f)
                   val left=bounds()
+                  println("sdk="+android.os.Build.VERSION.SDK_INT+" original="+original+" left="+left)
                   ui.runOnUiThread{input.backCancelled()}
                   settle()
                   assertEquals("second",m.top)
@@ -506,6 +509,7 @@ jobs:
                   ui.mainClock.autoAdvance=false
                   move(NavigationEvent.EDGE_RIGHT,.70f)
                   val right=bounds()
+                  println("sdk="+android.os.Build.VERSION.SDK_INT+" right="+right)
                   ui.runOnUiThread{ input.backCompleted() }
                   settle()
                   ui.onNodeWithTag("first").assertIsDisplayed()
@@ -537,7 +541,12 @@ jobs:
           }
           TEST
           sha256sum src/main/java/*.kt
-          gradle -Dorg.gradle.internal.http.connectionTimeout=90000 -Dorg.gradle.internal.http.socketTimeout=140000 --no-daemon --max-workers=2 --console=plain resolvedUi resolvedBanc assembleDebugAndroidTest testDebugUnitTest > log 2>&1 && result=0 || result=$?
+          gradle -Dorg.gradle.internal.http.connectionTimeout=90000 -Dorg.gradle.internal.http.socketTimeout=140000 --no-daemon --max-workers=2 --console=plain resolvedUi assembleDebug testDebugUnitTest > log 2>&1 && result=0 || result=$?
+          if ls build/outputs/apk/debug/*apk >/dev/null 2>&1; then
+            mkdir dex
+            unzip -q build/outputs/apk/debug/*.apk 'classes*.dex' -d dex
+            "$ANDROID_HOME/build-tools/37.0.0/dexdump" -d dex/classes*.dex | awk '/Landroidx\/compose\/ui\/input\/pointer\/util\/.*Velocity/ { tracker++ } /invoke-.*Ljava\/lang\/Math;\.clamp/ { unguarded++ } /invoke-.*clamp/ { total++ } END { print "DEX_TRACKER",tracker+0,"MATH_CLAMP",unguarded+0,"CLAMP_ANY",total+0 }'
+          fi
           grep -E '^(UI_MODULE|TEST_MODULE) androidx\.(window:window:|core:core(-ktx)?:|tracing:tracing:|navigation3:navigation3-ui:|compose.animation:animation:|test:(core|runner|rules):|test.ext:junit:|test.espresso:espresso-core:)' log || true
           grep -E '(^[ew]:|^> |^Execution failed|^Plugin |^  Line|^Caused by:|requires |Could not |^Script |incompatible|error:|BUILD |tests completed)' log|grep -v '^> Task'|tail -20|cut -c1-210 || true
           python3 - <<'PY'
