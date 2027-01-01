@@ -1,4 +1,4 @@
-name: ZippLe UI • Carte et atelier, sélection, correction, interruption et retrait d’une fiche
+name: ZippLe UI • Contrôle du lot HD en ligne, hors ligne et rejet après altération
 on:
   push:
     branches: ['qa/zipple-ux-0101']
@@ -17,604 +17,1006 @@ jobs:
           work=$(mktemp -d)
           trap 'rm -rf "$work"' EXIT
           cd "$work"
-          export JAVA_HOME="$JAVA_HOME_17_X64"
-          export PATH="$JAVA_HOME/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
-          sdkmanager 'platforms;android-37.2' 'build-tools;37.0.0' >sdk.log 2>&1 || { tail -c 400 sdk.log; exit 1; }
-          test -s "$ANDROID_HOME/platforms/android-37.2/android.jar"
-          curl -fsSL https://services.gradle.org/distributions/gradle-9.9.4-bin.zip -o g.zip
-          curl -fsSL https://services.gradle.org/distributions/gradle-9.9.4-bin.zip.sha256 -o g.sha
-          echo "$(cat g.sha)  g.zip" | sha256sum -c -
-          sha256sum g.zip
-          unzip -q g.zip
-          export PATH="$work/gradle-9.9.4/bin:$PATH"
-          cat > settings.gradle.kts <<'EOF'
-          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
-          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
-          rootProject.name = "ZippLe"
-          EOF
-          printf 'android.useAndroidX=true\norg.gradle.jvmargs=-Xmx3800m\nkotlin.compiler.execution.strategy=in-process\n' >gradle.properties
-          cat >build.gradle.kts <<'ENDGRADLE'
-          plugins {
-              id("com.android.application") version "9.7.0-alpha03"
-              id("org.jetbrains.kotlin.plugin.compose") version "2.5.20-Beta1"
-              id("org.jetbrains.kotlin.plugin.serialization") version "2.5.20-Beta1"
-              id("com.google.devtools.ksp") version "2.3.16"
-          }
-          android {
-              namespace = "cm.naxa.zipple"
-              compileSdk { version = release(37) { minorApiLevel = 2 } }
-              defaultConfig {
-                  applicationId = "cm.naxa.zipple"
-                  minSdk = 26
-                  targetSdk = 35
-                  versionCode = 13
-                  versionName = "1.0.7"
-                  testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-              }
-              testOptions {
-                  unitTests.isIncludeAndroidResources = true
-                  unitTests.all { t ->
-                      t.javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
-                      t.maxHeapSize="2800m"
-                      t.systemProperty("robolectric.dependency.repo.url","https://repo.maven.apache.org/maven2")
-                  }
-              }
-              buildFeatures { compose = true; buildConfig = true }
-              compileOptions {
-                  sourceCompatibility = JavaVersion.VERSION_17
-                  targetCompatibility = JavaVersion.VERSION_17
-              }
-          }
-          dependencies {
-              testImplementation("junit:junit:4.13.2")
-              testImplementation("org.robolectric:robolectric:4.16.1")
-              testImplementation("androidx.compose.ui:ui-test-junit4:1.14.0-alpha03")
-              testImplementation("androidx.test.ext:junit:1.4.0-alpha04")
-              testImplementation("androidx.test:core:1.8.0-alpha04")
-              testImplementation("androidx.test.espresso:espresso-core:3.8.0-alpha04")
-              androidTestImplementation("androidx.compose.ui:ui-test-junit4:1.14.0-alpha03")
-              androidTestImplementation("androidx.test.ext:junit:1.4.0-alpha04")
-              androidTestImplementation("androidx.test:runner:1.8.0-alpha04")
-              debugImplementation("androidx.compose.ui:ui-test-manifest:1.14.0-alpha03")
-              constraints {
-                  // Keep transitive Android dependencies aligned without introducing any unused module.
-                  implementation("androidx.core:core:1.20.0")
-                  implementation("androidx.core:core-ktx:1.20.0")
-                  implementation("androidx.window:window:1.6.0-alpha06")
-                  implementation("androidx.window:window-core:1.6.0-alpha06")
-                  implementation("androidx.tracing:tracing:2.1.0-alpha02")
-                  androidTestImplementation("androidx.test:core:1.8.0-alpha04")
-                  androidTestImplementation("androidx.test:rules:1.8.0-alpha04")
-                  androidTestImplementation("androidx.test.espresso:espresso-core:3.8.0-alpha04")
-              }
-              implementation(platform("androidx.compose:compose-bom-alpha:2026.12.00"))
-              listOf("ui:ui","foundation:foundation","animation:animation","animation:animation-core","animation:animation-graphics","runtime:runtime-saveable").forEach {
-                  implementation("androidx.compose.$it:1.14.0-alpha03")
-              }
-              implementation("androidx.navigation3:navigation3-runtime:1.3.0-alpha07")
-              implementation("androidx.navigation3:navigation3-ui:1.3.0-alpha07")
-              implementation("androidx.compose.material3:material3:1.6.0-alpha03")
-              implementation("androidx.compose.material3.adaptive:adaptive:1.4.0-alpha03")
-              implementation("androidx.activity:activity-compose:1.14.0-alpha03")
-              implementation("androidx.lifecycle:lifecycle-runtime-compose:2.12.0-rc01")
-              implementation("androidx.savedstate:savedstate:1.6.0-rc01")
-              implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
-              implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
-              implementation("androidx.room:room-runtime:2.8.5")
-              ksp("androidx.room:room-compiler:2.8.5")
-              implementation("androidx.work:work-runtime-ktx:2.12.0")
-              implementation("androidx.fragment:fragment-ktx:1.9.2")
-              implementation("com.google.zxing:core:3.5.3")
-              implementation("com.google.mlkit:text-recognition:16.0.1")
-              implementation("com.google.android.gms:play-services-auth:22.0.0")
-              implementation("com.google.firebase:firebase-messaging:24.1.2")
-          }
-          tasks.register("resolvedUi") {
-              val dep = configurations.named("releaseRuntimeClasspath").map { it.incoming.resolutionResult.allComponents.map { c -> c.id.displayName } }
-              doLast { dep.get().sorted().filter { it.startsWith("androidx.") || it.startsWith("org.jetbrains.kotlin") }.forEach { println("UI_MODULE " + it) } }
-          }
-          tasks.register("resolvedBanc") {
-              val dep = configurations.named("debugAndroidTestRuntimeClasspath").map { it.incoming.resolutionResult.allComponents.map { c -> c.id.displayName } }
-              doLast { dep.get().sorted().filter { it.startsWith("androidx.test") }.forEach { println("TEST_MODULE " + it) } }
-          }
-          ENDGRADLE
-          mkdir -p src/main/java
-          echo '<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application android:label="UI" android:allowBackup="false"/></manifest>' > src/main/AndroidManifest.xml
-          cat >src/main/java/ZippleEdition.kt <<'KT'
-          package cm.naxa.zipple
+          npm install --ignore-scripts --no-fund --no-audit --silent sharp@0.34.5
+          node -e 'let s=require("sharp");console.log(s.versions.sharp,s.versions.vips,s.versions.webp)'
+          cat > prepare.py <<'PY'
+          """Compile a locked set of Commons photos into the Android asset directory.
+          This is an offline app resource. No address, credential or downloader is added to Android.
+          """
+          import hashlib
+          import json
+          import os
+          import re
+          import subprocess
+          import sys
+          import time
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+          from pathlib import Path
           
-          import android.animation.ValueAnimator
-          import androidx.compose.animation.core.animateFloatAsState
-          import androidx.compose.animation.core.tween
-          import androidx.compose.foundation.*
-          import androidx.compose.foundation.layout.*
-          import androidx.compose.foundation.selection.selectable
-          import androidx.compose.foundation.selection.selectableGroup
-          import androidx.compose.foundation.shape.RoundedCornerShape
-          import androidx.compose.material3.*
-          import androidx.compose.runtime.*
-          import androidx.compose.ui.Alignment
-          import androidx.compose.ui.Modifier
-          import androidx.compose.ui.draw.clip
-          import androidx.compose.ui.graphics.Color
-          import androidx.compose.ui.platform.LocalDensity
-          import androidx.compose.ui.platform.testTag
-          import androidx.compose.ui.semantics.*
-          import androidx.compose.ui.text.font.FontWeight
-          import androidx.compose.ui.text.style.TextAlign
-          import androidx.compose.ui.unit.*
           
-          internal val mandarin = Color(0xFFF56202)
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
           
-          @Composable internal fun editionMotion() = ValueAnimator.areAnimatorsEnabled() &&
-              (androidx.compose.ui.platform.LocalContext.current.getSystemService(android.content.Context.ACCESSIBILITY_SERVICE) as? android.view.accessibility.AccessibilityManager)?.isTouchExplorationEnabled != true
           
-          internal data class EditionTab(
-              val key:String, val label:String, val short:String = label, val enabled:Boolean = true
-          )
+          def original(filename):
+              if "/" in filename or "\\" in filename or not filename.lower().endswith((".jpg", ".jpeg", ".png")):
+                  raise ValueError("File type")
+              title = filename.replace(" ", "_")
+              # Commons uses the first two hex characters of the file name's MD5 in its storage path.
+              prefix = hashlib.md5(title.encode(), usedforsecurity=False).hexdigest()
+              url = ("https://upload.wikimedia.org/wikipedia/commons/" + prefix[0] + "/" +
+                     prefix[:2] + "/" + urllib.parse.quote(title, safe="(),'-._~"))
+              request = urllib.request.Request(url, headers={
+                  "User-Agent": "ZippLe-public-asset-check/1.0 (https://github.com/kenzimayaka-glitch/NAXA-QA-PRIVATE)"})
+              with urllib.request.build_opener(NoRedirect).open(request, timeout=35) as response:
+                  if response.geturl() != url:
+                      raise ValueError("Origin")
+                  data = response.read(24 * 1024 * 1024 + 1)
+              if len(data) > 24 * 1024 * 1024:
+                  raise ValueError("Source size")
+              return data
           
-          /** Selection and the service shortcut are two independent signals. At large type
-           * keep the type scale and reveal the selected destination without clipping it. */
-          @Composable internal fun EditionDock(
-              tabs: List<EditionTab>, current:String, tag:String,
-              icon:@Composable (String,Boolean)->Unit, choose:(String)->Unit
-          ) {
-              if(tabs.isEmpty()) return
-              val density = LocalDensity.current
-              val motion = editionMotion()
-              val scroll = rememberScrollState()
-              val ink = MaterialTheme.colorScheme.onSurface
-              Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)) {
-                  HorizontalDivider()
-                  BoxWithConstraints(Modifier.fillMaxWidth()) {
-                      val slot = maxOf(maxWidth / tabs.size, 66.dp * density.fontScale.coerceAtLeast(1f))
-                      val selected = tabs.indexOfFirst { it.key==current }
-                      val left = with(density){ (slot * selected - (maxWidth-slot)/2).roundToPx().coerceAtLeast(0) }
-                      LaunchedEffect(selected,left,scroll.maxValue) {
-                          if(selected>=0 && scroll.maxValue>0 && scroll.maxValue<Int.MAX_VALUE) {
-                              if(motion)scroll.animateScrollTo(left.coerceAtMost(scroll.maxValue))
-                              else scroll.scrollTo(left.coerceAtMost(scroll.maxValue))
-                          }
-                      }
-                      Row(Modifier.fillMaxWidth().horizontalScroll(scroll).selectableGroup()) {
-                          tabs.forEachIndexed { index, tab ->
-                              key(tab.key) {
-                                  val active = tab.key==current
-                                  val hero = index==2 && tabs.size==5
-                                  val extent by animateFloatAsState(if(active)1f else 0f,
-                                      animationSpec=tween(if(motion)175 else 0),label="destination")
-                                  Column(
-                                      Modifier.width(slot).heightIn(min=60.dp).testTag(tag+tab.key)
-                                          .selectable(active,enabled=tab.enabled,role=Role.Tab){
-                                              if(tab.enabled)choose(tab.key)
-                                          }.semantics { contentDescription=tab.label },
-                                      horizontalAlignment=Alignment.CenterHorizontally
-                                  ) {
-                                      Box(Modifier.width(38.dp*extent).height(3.dp).background(ink))
-                                      Box(Modifier.padding(top=4.dp).size(46.dp,32.dp)
-                                          .clip(RoundedCornerShape(16.dp))
-                                          .background(when{ !tab.enabled->ink.copy(alpha=.08f)
-                                              hero->mandarin
-                                              else->Color.Transparent }),contentAlignment=Alignment.Center){
-                                          CompositionLocalProvider(LocalContentColor provides
-                                              if(!tab.enabled)ink.copy(alpha=.58f) else if(hero)Color.Black else ink) {
-                                              Box(Modifier.clearAndSetSemantics{}) { icon(tab.key,active) }
-                                          }
-                                      }
-                                      Text(tab.short,Modifier.padding(horizontal=2.dp,vertical=3.dp).clearAndSetSemantics{},
-                                          color=if(tab.enabled)ink else ink.copy(alpha=.68f),
-                                          style=MaterialTheme.typography.labelMedium,
-                                          fontWeight=if(active)FontWeight.Bold else FontWeight.Normal,
-                                          textAlign=TextAlign.Center,letterSpacing=0.sp)
-                                  }
-                              }
-                          }
-                      }
-                  }
-              }
-          }
           
-          @Composable internal fun EditionTitle(eyebrow:String,title:String,detail:String="",modifier:Modifier=Modifier){
-              Column(modifier.fillMaxWidth().padding(vertical=10.dp).semantics(mergeDescendants=true){heading()}) {
-                  Row(verticalAlignment=Alignment.CenterVertically){
-                      Box(Modifier.size(23.dp,4.dp).background(mandarin))
-                      if(eyebrow.isNotBlank())Text(eyebrow,Modifier.padding(start=10.dp),style=MaterialTheme.typography.labelLarge)
-                  }
-                  Text(title,Modifier.padding(top=4.dp),style=MaterialTheme.typography.headlineMedium,
-                      fontWeight=FontWeight.Bold,color=MaterialTheme.colorScheme.onSurface)
-                  if(detail.isNotBlank()&&detail!=title)Text(detail,style=MaterialTheme.typography.bodyLarge)
-              }
-          }
+          def digest(data):
+              return hashlib.sha256(data).hexdigest()
           
-          /** Same layout in the customer menu and in the editor. An absent price
-           * stays absent. The renderer does not infer stock from a draft. */
-          @Composable internal fun EditionDish(
-              name:String, section:String, price:String?, detail:String,
-              photo:@Composable ()->Unit={}, footer:@Composable ()->Unit={}
-          ){
-              Column(Modifier.fillMaxWidth().testTag("edition-dish")){
-                  HorizontalDivider()
-                  Column(Modifier.padding(vertical=12.dp).semantics(mergeDescendants=true){heading()}){
-                      if(section.isNotBlank())Text(section,style=MaterialTheme.typography.labelLarge)
-                      BoxWithConstraints(Modifier.fillMaxWidth()){
-                          val large = LocalDensity.current.fontScale>=1.35f || maxWidth<320.dp || (price?.length?:0)>13
-                          if(large) {
-                              Column {
-                                  Text(name,style=MaterialTheme.typography.headlineSmall)
-                                  if(price!=null)Text(price,style=MaterialTheme.typography.titleMedium)
-                              }
-                          }else Row(verticalAlignment=Alignment.CenterVertically){
-                              Text(name,Modifier.weight(1f).padding(end=12.dp),style=MaterialTheme.typography.headlineSmall)
-                              if(price!=null)Text(price,style=MaterialTheme.typography.titleMedium)
-                          }
-                      }
-                      if(detail.isNotBlank())Text(detail,Modifier.padding(top=4.dp),style=MaterialTheme.typography.bodyMedium)
-                  }
-                  photo()
-                  footer()
-              }
-          }
           
-          @Composable internal fun EditionLine(title:String,summary:String="",enabled:Boolean=true,open:()->Unit){
-              Column(Modifier.fillMaxWidth()){
-                  HorizontalDivider()
-                  Row(Modifier.fillMaxWidth().heightIn(min=60.dp).clickable(enabled=enabled,role=Role.Button,onClick=open)
-                      .padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
-                      Text(title,Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
-                      if(summary.isNotEmpty())Text(summary,Modifier.padding(start=6.dp),style=MaterialTheme.typography.labelLarge)
-                      Text(if(androidx.compose.ui.platform.LocalLayoutDirection.current==LayoutDirection.Rtl)"‹" else "›",
-                          Modifier.padding(start=12.dp).clearAndSetSemantics{},style=MaterialTheme.typography.headlineSmall)
-                  }
-              }
-          }
-          KT
-          cat >src/main/java/ZippleMenuBook.kt <<'KT'
-          package cm.naxa.zipple
+          def pack(data):
+              # libvips is provided by the versioned Sharp build tool. No application dependency.
+              cmd = """
+              const sharp=require("sharp")
+              if (sharp.versions.sharp!=="0.34.5") throw Error("sharp 0.34.5 required")
+              const raw=require("node:fs").readFileSync(0)
+              const image=sharp(raw,{limitInputPixels:64000000,failOn:"error"})
+              image.metadata().then(async m=>{
+                if(!["jpeg","png"].includes(m.format)) throw Error("type")
+                if(Math.max(m.width,m.height)<1280||Math.min(m.width,m.height)<720) return
+                const {data,info}=await image.rotate().resize({width:1920,height:1920,
+                  fit:"inside",withoutEnlargement:true}).webp({quality:83,effort:5}).toBuffer({resolveWithObject:true})
+                const check=await sharp(data).metadata()
+                if(check.exif||check.iptc||check.xmp||check.icc||check.format!=="webp")throw Error("unexpected metadata")
+                if(Math.min(info.width,info.height)<720||data.length>1600000) return
+                process.stderr.write([m.width,m.height,info.width,info.height].join(" "))
+                process.stdout.write(data)
+              }).catch(()=>{process.exitCode=1})
+              """
+              result=subprocess.run(["node","-e",cmd],input=data,stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE,timeout=55,check=True)
+              out=result.stdout
+              if not out:
+                  return None
+              w,h,ow,oh=map(int,result.stderr.split())
+              return out,[w,h,len(data),digest(data),ow,oh,len(out),digest(out)]
           
-          import androidx.compose.animation.animateColorAsState
-          import androidx.compose.animation.core.*
-          import androidx.compose.foundation.*
-          import androidx.compose.foundation.layout.*
-          import androidx.compose.foundation.selection.selectable
-          import androidx.compose.foundation.selection.selectableGroup
-          import androidx.compose.material3.*
-          import androidx.compose.runtime.*
-          import androidx.compose.ui.Alignment
-          import androidx.compose.ui.Modifier
-          import androidx.compose.ui.graphics.graphicsLayer
-          import androidx.compose.ui.platform.LocalDensity
-          import androidx.compose.ui.platform.testTag
-          import androidx.compose.ui.semantics.*
-          import androidx.compose.ui.text.font.FontWeight
-          import androidx.compose.ui.unit.dp
-          import java.text.Normalizer
-          import java.util.Locale
           
-          /** A projection of an offer, with no transport, account, price rule or persisted draft. */
-          internal data class MenuLine(
-              val id:String,val title:String,val group:String,val detail:String,val xaf:Long?,
-              val suspended:Boolean=false,val left:Int?=null,val revision:List<String> = emptyList()
-          ){
-              val searchable=menuTerms("$title $group $detail")
-              val amount get()=xaf?.takeIf{it>0}?.let{"$it FCFA"}
-          }
-          internal fun menuTerms(value:String):String=Normalizer.normalize(value,Normalizer.Form.NFKD)
-              .lowercase(Locale.ROOT).replace(Regex("[\\p{M}ـ]"),"")
-              .replace(Regex("[^\\p{L}\\p{N}]+")," ").trim()
+          def run(index,lock,directory):
+              rows={row["id"]:row for row in json.loads(index.read_text(encoding="utf-8"))["references"]}
+              expected=json.loads(lock.read_text(encoding="utf-8"))
+              if not expected:
+                  raise ValueError("Missing locks")
+              directory.mkdir(parents=True, exist_ok=False)
+              records={}
+              local=os.environ.get("ZIPPLE_MENU_HD")
+              for key, spec in sorted(expected.items()):
+                  row=rows[key]
+                  if not re.fullmatch(r"[a-z0-9-]+",key) or row["sha256"]!=spec[0] or row["license"]!=spec[1]:
+                      raise ValueError("Source no longer matches " + key)
+                  if not row["source"].startswith("https://commons.wikimedia.org/wiki/File:") or not row["license_url"].startswith("https://creativecommons.org/"):
+                      raise ValueError("Attribution " + key)
+                  name=key+"-"+spec[-1][:16]+".webp"
+                  if local:
+                      out=(Path(local)/name).read_bytes()
+                  else:
+                      buf=original(row["file"])
+                      if digest(buf)!=spec[5]:
+                          raise ValueError("Original differs " + key)
+                      out, actual=pack(buf)
+                      if actual!=spec[2:]:
+                          raise ValueError("Representation differs " + key)
+                      time.sleep(1.2)
+                  if len(out)!=spec[-2] or digest(out)!=spec[-1]:
+                      raise ValueError("Asset differs " + key)
+                  (directory/name).write_bytes(out)
+                  records[row["sha256"]]={"file":name,"width":spec[6],"height":spec[7],"sha256":spec[-1]}
+              (directory/"images.json").write_text(json.dumps(records,sort_keys=True),encoding="utf-8")
+              print("Verified HD",len(records))
           
-          internal fun matchesMenu(query:String):(MenuLine)->Boolean {
-              val words=menuTerms(query).split(' ').filter{it.isNotEmpty()}
-              return {row->words.all{row.searchable.contains(it)}}
-          }
           
-          /** Private to the active composition. Never store the editor in saved-state bundles. */
-          internal class MenuScratch {
-              private val fields=mutableStateMapOf<String,String>()
-              fun read(key:String,fallback:String)=fields[key]?:fallback
-              fun write(key:String,value:String){fields[key]=value}
-              fun clear(){fields.clear()}
-              fun removePrefix(prefix:String){fields.keys.filter{it.startsWith(prefix)}.forEach{fields.remove(it)}}
-              val edited get()=fields.isNotEmpty()
-          }
-          internal val LocalMenuScratch=compositionLocalOf<MenuScratch?>{null}
-          
-          internal enum class MenuPane(val tag:String){ SHOW("overview"), EDIT("menu"), NEW("new") }
-          
-          @Composable internal fun MenuPaneBar(
-              active:MenuPane,create:Boolean,en:Boolean,ar:Boolean,enabled:Boolean,
-              choose:(MenuPane)->Unit
-          ){
-              val motion=editionMotion()
-              val ink=MaterialTheme.colorScheme.onSurface
-              val density=LocalDensity.current
-              BoxWithConstraints(Modifier.fillMaxWidth()) {
-                  val compact=maxWidth<330.dp || density.fontScale>1.25f
-                  val tabs=MenuPane.entries.filter{it!=MenuPane.NEW||create}
-                  val segment:@Composable (MenuPane,Modifier)->Unit={pane,mod->
-                      val label=when(pane){
-                          MenuPane.SHOW->if(ar)"معاينة" else if(en)"Preview" else "Aperçu"
-                          MenuPane.EDIT->if(ar)"تعديل" else if(en)"Edit" else "Modifier"
-                          MenuPane.NEW->if(ar)"إضافة" else if(en)"Create" else "Créer"
-                      }
-                      val selected=pane==active
-                      val line by animateColorAsState(if(selected)mandarin else ink.copy(alpha=.16f),
-                          tween(if(motion)160 else 0),label="section")
-                      Column(mod.heightIn(min=52.dp).testTag("venue-"+pane.tag)
-                          .selectable(selected,enabled=enabled,role=Role.Tab){ if(!selected)choose(pane) },
-                          horizontalAlignment=Alignment.CenterHorizontally){
-                          Text(label,style=MaterialTheme.typography.titleSmall,color=ink,
-                              fontWeight=if(selected)FontWeight.Bold else FontWeight.Normal,
-                              modifier=Modifier.padding(horizontal=6.dp,vertical=12.dp))
-                          Box(Modifier.fillMaxWidth().height(3.dp).background(line))
-                      }
-                  }
-                  if(compact)Column(Modifier.fillMaxWidth().selectableGroup()){
-                      tabs.forEach{segment(it,Modifier.fillMaxWidth())}
-                  }else Row(Modifier.fillMaxWidth().selectableGroup()){
-                      tabs.forEach{segment(it,Modifier.weight(1f))}
-                  }
-              }
-          }
-          
-          /** The selection is by current data identity. A displaced or ambiguous row never opens another item. */
-          @Composable internal fun MenuBook(
-              lines:List<MenuLine>,en:Boolean,ar:Boolean,create:Boolean,enabled:Boolean,
-              search:@Composable (String,(String)->Unit)->Unit,
-              categories:@Composable (List<Pair<String,String>>,String,(String)->Unit)->Unit,
-              render:@Composable (MenuLine,()->Unit)->Unit,
-              edit:@Composable (MenuLine)->Unit,
-              add:@Composable ()->Unit
-          ){
-              fun t(fr:String,eng:String,arabic:String)=if(ar)arabic else if(en)eng else fr
-              var pane by remember{mutableStateOf(MenuPane.SHOW)}
-              var selected by remember{mutableStateOf<String?>(null)}
-              var query by remember{mutableStateOf("")}
-              var chosen by remember{mutableStateOf("")}
-              var limit by remember{mutableIntStateOf(6)}
-              val selectedLine=lines.singleOrNull{it.id.isNotBlank() && it.id==selected}
-              val active=if(!create&&pane==MenuPane.NEW)MenuPane.SHOW else pane
-              val writing=active==MenuPane.NEW||active==MenuPane.EDIT&&selectedLine!=null
-              var discard by remember{mutableStateOf(false)}
-              val scratch=remember(active,selected){MenuScratch()}
-              val baseline=remember(active,selected){selectedLine}
-              val replaced=baseline!=null && (baseline.copy(left=null)!=selectedLine?.copy(left=null))
-              val focus=androidx.compose.ui.platform.LocalFocusManager.current
-              fun move(next:MenuPane,id:String?=null){
-                  focus.clearFocus()
-                  selected=id
-                  pane=next
-                  discard=false
-              }
-              fun closeEditor(){
-                  if(enabled){
-                      if(scratch.edited)discard=true else move(MenuPane.SHOW)
-                  }
-              }
-              val motion=editionMotion()
-              val intro=remember{Animatable(1f)}
-              LaunchedEffect(active,selected,motion){
-                  if(motion){intro.snapTo(0f);intro.animateTo(1f,tween(175))}
-                  else intro.snapTo(1f)
-              }
-              LaunchedEffect(selectedLine==null,create,pane) {
-                  if((selected!=null&&selectedLine==null)||(pane==MenuPane.NEW&&!create)) move(MenuPane.SHOW)
-              }
-              if(writing){
-                  androidx.activity.compose.BackHandler(enabled=!discard){closeEditor()}
-                  TextButton({closeEditor()},enabled=enabled,modifier=Modifier.heightIn(min=48.dp).testTag("book-back")){
-                      Text(t("Retour à la carte","Back to menu","العودة إلى القائمة"))
-                  }
-                  if(discard)AlertDialog(onDismissRequest={discard=false},
-                      title={Text(t("Quitter la fiche ?","Leave the editor?","مغادرة التحرير؟"))},
-                      text={Text(t("Les modifications non enregistrées seront perdues.","Unsaved changes will be lost.","ستفقد التغييرات غير المحفوظة."))},
-                      dismissButton={TextButton({discard=false},Modifier.testTag("book-keep")){
-                          Text(t("Continuer la saisie","Keep editing","متابعة التحرير"))
-                      }},
-                      confirmButton={TextButton({scratch.clear();move(MenuPane.SHOW)},Modifier.testTag("book-discard"),enabled=enabled){
-                          Text(t("Abandonner les modifications","Discard changes","تجاهل التغييرات"))
-                      }})
-              }else MenuPaneBar(active,create,en,ar,enabled,{move(it)})
-          
-              Column(Modifier.fillMaxWidth().graphicsLayer{
-                  alpha=.87f+.13f*intro.value
-                  translationY=(1f-intro.value)*6.dp.toPx()
-              },verticalArrangement=Arrangement.spacedBy(8.dp)){
-                  if(writing){
-                      CompositionLocalProvider(LocalMenuScratch provides scratch){
-                          if(replaced){
-                              Text(t("Cette fiche a changé. Revenez à la carte pour lire sa dernière version.",
-                                  "This item changed. Go back to the menu to see its latest version.",
-                                  "تغيّر هذا الصنف. ارجع إلى القائمة لمراجعة أحدث نسخة."),
-                                  Modifier.semantics{liveRegion=LiveRegionMode.Assertive},color=MaterialTheme.colorScheme.error)
-                          }else if(active==MenuPane.NEW){
-                              EditionTitle(t("Carte","Menu","القائمة"),t("Nouvel article","New item","صنف جديد"))
-                              add()
-                          }else if(selectedLine!=null)key(selectedLine.id){
-                              EditionTitle(t("Modifier","Edit","تعديل"),selectedLine.title,selectedLine.amount.orEmpty())
-                              edit(selectedLine)
-                          }
-                      }
-                  }else{
-                      val groups=lines.map{it.group}.distinct()
-                      val actual=chosen.takeIf{key->groups.any{"g:"+it==key}}.orEmpty()
-                      val matches=remember(query){matchesMenu(query)}
-                      val shown=lines.filter{(actual.isEmpty()||actual=="g:"+it.group)&&matches(it)}
-                      search(query){query=it.take(90);limit=6}
-                      if(groups.size>1)categories(
-                          listOf("" to t("Tout","All","الكل"))+groups.map{"g:"+it to it.ifBlank{t("Sans catégorie","Uncategorized","بلا فئة")}},
-                          actual){chosen=it;limit=6}
-                      if(shown.isEmpty()){
-                          Text(if(lines.isEmpty())t("La carte est vide.","The menu is empty.","القائمة فارغة.")
-                              else t("Aucun article ne correspond.","No matching items.","لا توجد أصناف مطابقة."),
-                              Modifier.semantics{liveRegion=LiveRegionMode.Polite})
-                          if(lines.isNotEmpty())TextButton({query="";chosen="";limit=6},Modifier.testTag("book-clear")){
-                              Text(t("Voir toute la carte","Show full menu","عرض القائمة كاملة"))
-                          }
-                      }else{
-                          Text(t("Articles","Items","الأصناف")+" · "+shown.size,
-                              Modifier.semantics{liveRegion=LiveRegionMode.Polite},style=MaterialTheme.typography.labelLarge)
-                          val counts=lines.groupingBy{it.id}.eachCount()
-                          shown.take(limit).forEachIndexed{index,line->
-                              val unique=line.id.isNotBlank()&&counts[line.id]==1
-                              key(line.id,if(unique)0 else index) {
-                                  val open:()->Unit={if(enabled&&unique)move(MenuPane.EDIT,line.id)}
-                                  if(active==MenuPane.EDIT)EditionLine(line.title,line.amount.orEmpty(),enabled&&unique,open)
-                                  else if(unique)render(line,open)
-                                  else Text(t("Actualisez la carte avant de modifier cet article.","Refresh the menu before editing this item.","حدّث القائمة قبل تعديل هذا الصنف."))
-                              }
-                          }
-                          if(shown.size>limit)TextButton({limit+=6},Modifier.heightIn(min=48.dp).testTag("book-more")){
-                              Text(t("Afficher la suite","Show more","عرض المزيد"))
-                          }
-                      }
-                  }
-              }
-          }
-          KT
-          mkdir -p src/test/java
-          cat >src/test/java/BookTest.kt <<'TEST'
-          package cm.naxa.zipple
-          import androidx.compose.foundation.*
-          import androidx.compose.foundation.layout.*
-          import androidx.compose.material3.*
-          import androidx.compose.runtime.*
-          import androidx.compose.ui.Modifier
-          import androidx.compose.ui.platform.*
-          import androidx.compose.ui.unit.*
-          import androidx.compose.ui.test.*
-          import androidx.compose.ui.test.junit4.v2.createComposeRule
-          import org.junit.Assert.*
-          import org.junit.Rule
-          import org.junit.Test
-          
-          @org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
-          @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
-          @org.robolectric.annotation.Config(sdk=[26,35],qualifiers="w375dp-h812dp-mdpi")
-          class BookTest {
-              @get:Rule val ui=createComposeRule()
-              private val one=MenuLine("a","Ndolé","Cuisine","Mijoté",2300L)
-              private val two=MenuLine("b","Jus frais","Boissons","Citron",null)
-              private var snapshot by mutableStateOf(listOf(one,two))
-              private var allowCreate by mutableStateOf(true)
-              private var owner by mutableStateOf(1)
-              private fun set(lang:String="fr") {
-                  val ar=lang=="ar"
-                  ui.setContent {
-                      CompositionLocalProvider(LocalDensity provides Density(1f,if(ar)2f else 1f),
-                          LocalLayoutDirection provides if(ar)LayoutDirection.Rtl else LayoutDirection.Ltr) {
-                      MaterialTheme(colorScheme=if(ar)darkColorScheme() else lightColorScheme()) {
-                          Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())){
-                              val editor:@Composable (String)->Unit={base->
-                                  val draft=checkNotNull(LocalMenuScratch.current)
-                                  OutlinedTextField(draft.read("title",base),{draft.write("title",it)},Modifier.testTag("draft"))
-                              }
-                              key(owner){ MenuBook(snapshot,lang=="en",ar,allowCreate,true,
-                                  search={value,change->OutlinedTextField(value,change,Modifier.testTag("query"))},
-                                  categories={groups,_,pick->Row{groups.forEach{(k,v)->TextButton({pick(k)},Modifier.testTag("g-"+k)){Text(v)}}}},
-                                  render={line,click->EditionDish(line.title,line.group,line.amount,line.detail){
-                                      Button(click,Modifier.testTag("go-"+line.id)){Text("Open")}
-                                  }},
-                                  edit={editor(it.title)},add={editor("")}) }
-                          }
-                      }}
-                  }
-              }
-              private fun tag(s:String)=ui.onNodeWithTag(s)
-              private fun tap(s:String){tag(s).performScrollTo().performClick();ui.waitForIdle()}
-              @Test fun searchAndReturn() {
-                  set()
-                  tag("query").performTextReplacement("mijote NDOLE")
-                  tag("go-b").assertDoesNotExist()
-                  tap("go-a")
-                  tag("draft").assertTextEquals("Ndolé")
-                  tap("book-back")
-                  tag("query").assertTextEquals("mijote NDOLE")
-                  tag("query").performTextReplacement("inexistant")
-                  tap("book-clear")
-                  tap("g-g:Boissons")
-                  tag("go-a").assertDoesNotExist()
-                  tag("go-b").assertExists()
-                  ui.onNodeWithText("2300 FCFA").assertDoesNotExist()
-              }
-              @Test fun arabicDraftAndExplicitDiscard() {
-                  set("ar")
-                  tap("venue-new")
-                  tag("draft").performTextReplacement("سلطة الدار")
-                  tap("book-back")
-                  tag("book-keep").performClick()
-                  tag("draft").assertTextEquals("سلطة الدار")
-                  tap("book-back")
-                  tag("book-discard").performClick()
-                  tap("venue-new")
-                  tag("draft").assertTextEquals("")
-                  ui.runOnIdle{allowCreate=false}
-                  tag("draft").assertDoesNotExist()
-                  tag("venue-new").assertDoesNotExist()
-              }
-              @Test fun staleItemAndScope() {
-                  set("en")
-                  tap("go-a")
-                  tag("draft").performTextReplacement("Seasonal")
-                  ui.runOnIdle{snapshot=listOf(two,one.copy(left=0))}
-                  tag("draft").assertTextEquals("Seasonal")
-                  ui.runOnIdle{snapshot=listOf(one.copy(xaf=2500L),two)}
-                  tag("draft").assertDoesNotExist()
-                  ui.onNodeWithText("This item changed.",substring=true).assertExists()
-                  ui.runOnIdle{owner++}
-                  tag("book-back").assertDoesNotExist()
-                  tap("go-a")
-                  tag("draft").assertTextEquals("Ndolé")
-                  ui.runOnIdle{snapshot=listOf(two)}
-                  tag("draft").assertDoesNotExist()
-                  tag("go-b").assertExists()
-              }
-              @Test fun invalidIdsAndPagination() {
-                  snapshot=listOf(one,one,two.copy(id=""))+(1..6).map{two.copy(id="b"+it)}
-                  set()
-                  tag("go-a").assertDoesNotExist()
-                  tag("go-").assertDoesNotExist()
-                  tag("go-b6").assertDoesNotExist()
-                  tap("book-more")
-                  tap("go-b6")
-                  tag("draft").assertTextEquals("Jus frais")
-              }
-              @Test fun arabicAndAmount(){
-                  assertTrue(matchesMenu("طازج سمك")(one.copy(title="سَـمَك طازج")))
-                  assertFalse(matchesMenu("citron grillé")(two))
-                  assertNull(two.amount)
-                  assertNull(one.copy(xaf=0L).amount)
-                  val cache=MenuScratch()
-                  cache.write("one/2/name","X")
-                  cache.write("one/22/name","Y")
-                  cache.removePrefix("one/2/")
-                  assertEquals("",cache.read("one/2/name",""))
-                  assertEquals("Y",cache.read("one/22/name",""))
-                  cache.clear()
-                  assertFalse(cache.edited)
-              }
-          }
-          TEST
-          sha256sum src/main/java/*.kt
-          gradle -Dorg.gradle.internal.http.connectionTimeout=90000 -Dorg.gradle.internal.http.socketTimeout=140000 --no-daemon --max-workers=2 --console=plain testDebugUnitTest > log 2>&1 && result=0 || result=$?
-          if ls build/outputs/apk/debug/*apk >/dev/null 2>&1; then
-            mkdir dex
-            unzip -q build/outputs/apk/debug/*.apk 'classes*.dex' -d dex
-            "$ANDROID_HOME/build-tools/37.0.0/dexdump" -d dex/classes*.dex | awk '/Landroidx\/compose\/ui\/input\/pointer\/util\/.*Velocity/ { tracker++ } /invoke-.*Ljava\/lang\/Math;\.clamp/ { unguarded++ } /invoke-.*clamp/ { total++ } END { print "DEX_TRACKER",tracker+0,"MATH_CLAMP",unguarded+0,"CLAMP_ANY",total+0 }'
-          fi
-          grep -E '^(UI_MODULE|TEST_MODULE) androidx\.(window:window:|core:core(-ktx)?:|tracing:tracing:|navigation3:navigation3-ui:|compose.animation:animation:|test:(core|runner|rules):|test.ext:junit:|test.espresso:espresso-core:)' log || true
-          grep -E '(^[ew]:|^> |^Execution failed|^Plugin |^  Line|^Caused by:|requires |Could not |^Script |incompatible|error:|BUILD |tests completed)' log|grep -v '^> Task'|tail -20|cut -c1-210 || true
-          python3 - <<'PY'
-          import xml.etree.ElementTree as tree,glob
-          for f in glob.glob("build/test-results/testDebugUnitTest/*.xml"):
-           r=tree.parse(f)
-           for out in r.findall('system-out'):
-            for l in (out.text or '').splitlines():
-             if l.startswith('sdk='):print(l[:280])
-           for c in r.findall("testcase"):
-            error=c.find('failure')
-            print(c.get('name'),"OK" if error is None else (error.get('message') or "")[:220])
-            if error is not None:print([x.strip() for x in (error.text or '').splitlines() if 'BookTest.kt' in x or 'Caused by:' in x][:3])
+          if __name__=="__main__":
+              run(*(Path(p) for p in sys.argv[1:]))
           PY
-          if [ "$result" != 0 ];then tail -28 log |cut -c1-210; fi
-          exit "$result"
-          
+          cat > credits.json <<'CAT'
+          {"references":[{"id":"ndole","file":"Plat de ndolè au poulet dans un restaurant camerounais.jpg","source":"https://commons.wikimedia.org/wiki/File:Plat_de_ndol%C3%A8_au_poulet_dans_un_restaurant_camerounais.jpg","license_url":"https://creativecommons.org/publicdomain/zero/1.0/","sha256":"51979e71bbe46a6bf9799911983ab45382406e0b6473f73d2ded432c366b4262","license":"CC0-1.0"},{"id":"poulet-dg","file":"Poulet DG.JPG","source":"https://commons.wikimedia.org/wiki/File:Poulet_DG.JPG","license_url":"https://creativecommons.org/licenses/by-sa/3.0/","sha256":"fd5910e87342e74b018bde63a89cc78a86bf53ddfcaa7918f4f5aec694c9ebd3","license":"CC-BY-SA-3.0"},{"id":"eru","file":"Water fufu and Eru.jpg","source":"https://commons.wikimedia.org/wiki/File:Water_fufu_and_Eru.jpg","license_url":"https://creativecommons.org/licenses/by-sa/4.0/","sha256":"93ea15caafefb5f7a70ccabc6e51ece7038443d9bf27d6798f71f45051799155","license":"CC-BY-SA-4.0"},{"id":"fish","file":"Poisson plantain miondo.JPG","source":"https://commons.wikimedia.org/wiki/File:Poisson_plantain_miondo.JPG","license_url":"https://creativecommons.org/licenses/by-sa/3.0/","sha256":"b66fadfa39c1407fac7268916c53d502d7834ec27f5741e1177574a8a7bc216e","license":"CC-BY-SA-3.0"},{"id":"kati","file":"Kati kati.jpg","source":"https://commons.wikimedia.org/wiki/File:Kati_kati.jpg","license_url":"https://creativecommons.org/licenses/by-sa/4.0/","sha256":"aac419761d20c9e6abd960ba34a662d5124fbb72acf45a2183d25674a37d7ffd","license":"CC-BY-SA-4.0"},{"id":"achu","file":"Achu meal.jpg","source":"https://commons.wikimedia.org/wiki/File:Achu_meal.jpg","license_url":"https://creativecommons.org/publicdomain/zero/1.0/","sha256":"72a9d8d51a3d45608e44466e06f03ea3b6997be62252e47ef9063fefce20e033","license":"CC0-1.0"},{"id":"koki","file":"Koki.jpeg","source":"https://commons.wikimedia.org/wiki/File:Koki.jpeg","license_url":"https://creativecommons.org/licenses/by-sa/4.0/","sha256":"a1d857fa429206db6acfb20dce26e31aa082dc4889f99ee5ec15845e304bb674","license":"CC-BY-SA-4.0"},{"id":"kondre","file":"PLAT DE KONDRE.png","source":"https://commons.wikimedia.org/wiki/File:PLAT_DE_KONDRE.png","license_url":"https://creativecommons.org/licenses/by-sa/4.0/","sha256":"05cf36d7fcb063cc4dd8eb7d39f0264c1b166dd42df3ee4e73a2ad7f85cd1f7e","license":"CC-BY-SA-4.0"},{"id":"sanga","file":"Sanga, Plat camerounais.jpg","source":"https://commons.wikimedia.org/wiki/File:Sanga%2C_Plat_camerounais.jpg","license_url":"https://creativecommons.org/licenses/by-sa/4.0/","sha256":"a8220cbb39af70110f05e2a95d6a06af1be09420256da3ec64377c135255b594","license":"CC-BY-SA-4.0"},{"id":"bissap","file":"Sobolo.jpg","source":"https://commons.wikimedia.org/wiki/File:Sobolo.jpg","license_url":"https://creativecommons.org/licenses/by-sa/4.0/","sha256":"2549e1cf7943e71b56a9a4a1a7a67db52ffe202031aa4e5ae5b800a47fc2bcc7","license":"CC-BY-SA-4.0"},{"id":"chicken","file":"Poulet braisé, frites et bières..JPG","source":"https://commons.wikimedia.org/wiki/File:Poulet_brais%C3%A9%2C_frites_et_bi%C3%A8res..JPG","license_url":"https://creativecommons.org/licenses/by-sa/4.0/","sha256":"8c9b8586d67d61019ca7dcbef37cebd636e8e48f7a5ff79db1d57538cab0edfb","license":"CC-BY-SA-4.0"},{"id":"ginger","file":"Ginger Juice.jpg","source":"https://commons.wikimedia.org/wiki/File:Ginger_Juice.jpg","license_url":"https://creativecommons.org/licenses/by-sa/4.0/","sha256":"3a3772c2c7029b993b146527ff1c469bca5fb2b7386644e8057b0fdd6d872a08","license":"CC-BY-SA-4.0"},{"id":"whisky-glass","file":"Whiskey in a Glencairn.jpg","source":"https://commons.wikimedia.org/wiki/File:Whiskey_in_a_Glencairn.jpg","license_url":"https://creativecommons.org/licenses/by-sa/4.0/","sha256":"c8943ae0b4bbbc70c47f82124144fdccd94bf6dbb4f637844f3e5eb7f80838d1","license":"CC-BY-SA-4.0"},{"id":"red-wine","file":"Bottle and glass of red wine.jpg","source":"https://commons.wikimedia.org/wiki/File:Bottle_and_glass_of_red_wine.jpg","license_url":"https://creativecommons.org/publicdomain/zero/1.0/","sha256":"2161d4a2beb64b95e80ba7f515f54557f7d7760d43d3b147667aa3e67b0c0284","license":"CC0-1.0"},{"id":"champagne-glass","file":"Champagne glasses.JPG","source":"https://commons.wikimedia.org/wiki/File:Champagne_glasses.JPG","license_url":"https://creativecommons.org/publicdomain/zero/1.0/","sha256":"f699cfa83951991654ce5822554a04d5a5debad0619262f69c8ad02efa7d8752","license":"CC0-1.0"},{"id":"ndole-royal","file":"Ndole royal.jpg","source":"https://commons.wikimedia.org/wiki/File:Ndole_royal.jpg","license_url":"https://creativecommons.org/licenses/by-sa/4.0/","sha256":"09b64f7ae69e6e97560ffd30eb94249dd806b8c3415f11ad3c12ed5d69575dfc","license":"CC-BY-SA-4.0"},{"id":"okok","file":"Okok and kassava.jpg","source":"https://commons.wikimedia.org/wiki/File:Okok_and_kassava.jpg","license_url":"https://creativecommons.org/licenses/by-sa/4.0/","sha256":"1920a639fe3b2baea14dac4f8cead173831aa8191396e87db56d28833240a386","license":"CC-BY-SA-4.0"},{"id":"ekwang","file":"Ekwang.jpg","source":"https://commons.wikimedia.org/wiki/File:Ekwang.jpg","license_url":"https://creativecommons.org/licenses/by-sa/4.0/","sha256":"c02b7fb6879d5ba7226151792ab6e6e14ab49241ed4b9e4caa96f60aff8af8d5","license":"CC-BY-SA-4.0"},{"id":"miondo","file":"Miondo.jpg","source":"https://commons.wikimedia.org/wiki/File:Miondo.jpg","license_url":"https://creativecommons.org/licenses/by-sa/4.0/","sha256":"f1e5251ce7cf795347070469e22456ed17222ee33bfbefa7d643614405af3417","license":"CC-BY-SA-4.0"},{"id":"fries","file":"French Fries.jpg","source":"https://commons.wikimedia.org/wiki/File:French_Fries.jpg","license_url":"https://creativecommons.org/licenses/by-sa/4.0/","sha256":"bf2b0dd05727f074fee8b9bd9c43fd1f4fc3da655d7b48bfa45657ef041e4e3e","license":"CC-BY-SA-4.0"},{"id":"pizza","file":"Pizza food.jpg","source":"https://commons.wikimedia.org/wiki/File:Pizza_food.jpg","license_url":"https://creativecommons.org/licenses/by-sa/4.0/","sha256":"cd176605240112c0ea2a4a9e59974230d17408b54043db47a17d150ce529535d","license":"CC-BY-SA-4.0"},{"id":"grilled-pork","file":"Grilled Pork.jpg","source":"https://commons.wikimedia.org/wiki/File:Grilled_Pork.jpg","license_url":"https://creativecommons.org/licenses/by-sa/4.0/","sha256":"bbbcac6a3b7aba60a683c02a28f1572c22a826d95072674597cf904f711ba0ac","license":"CC-BY-SA-4.0"},{"id":"pistachio-sauce","file":"Sauce pistache au poulet.jpg","source":"https://commons.wikimedia.org/wiki/File:Sauce_pistache_au_poulet.jpg","license_url":"https://creativecommons.org/licenses/by-sa/4.0/","sha256":"a003687c81601bde0c7b2ffbfaefdc2a97778082851baba417a31dbe360474b9","license":"CC-BY-SA-4.0"},{"id":"beans","file":"Cooked sorana beans with olive oil and pepper 1.jpg","source":"https://commons.wikimedia.org/wiki/File:Cooked_sorana_beans_with_olive_oil_and_pepper_1.jpg","license_url":"https://creativecommons.org/licenses/by-sa/4.0/","sha256":"33b8b893e4269bc64c7e251fb02e630664d7c1fba5ae0cbb6eb28b46d7dbbbb3","license":"CC-BY-SA-4.0"},{"id":"grilled-bass","file":"Plat de piron au bar braisé @.jpg","source":"https://commons.wikimedia.org/wiki/File:Plat_de_piron_au_bar_brais%C3%A9_%40.jpg","license_url":"https://creativecommons.org/licenses/by-sa/4.0/","sha256":"4f211358d156a4d5dc85cafd7251644363c1c008dcb77b361c66c796b8d376c9","license":"CC-BY-SA-4.0"},{"id":"tilapia","file":"Grilled Tilapia - Winneba.jpg","source":"https://commons.wikimedia.org/wiki/File:Grilled_Tilapia_-_Winneba.jpg","license_url":"https://creativecommons.org/licenses/by-sa/4.0/","sha256":"24137f3bd5ed543f1c94d59ba821a5aa6c6156c03d6770d112c739762dbff85c","license":"CC-BY-SA-4.0"},{"id":"chicken-skewers","file":"Brochettes de poulet mariné en fin de cuisson au barbecue (avril 2020).jpg","source":"https://commons.wikimedia.org/wiki/File:Brochettes_de_poulet_marin%C3%A9_en_fin_de_cuisson_au_barbecue_%28avril_2020%29.jpg","license_url":"https://creativecommons.org/publicdomain/zero/1.0/","sha256":"f89c76f17720fa25cec41365b95b8cc8bad2d6f2289356dba1ceb1ecf3bf14ad","license":"CC0-1.0"},{"id":"pork-ribs","file":"Balinese Roasted Pork Ribs - Iga Babi Panggang Bali.JPG","source":"https://commons.wikimedia.org/wiki/File:Balinese_Roasted_Pork_Ribs_-_Iga_Babi_Panggang_Bali.JPG","license_url":"https://creativecommons.org/licenses/by-sa/3.0/","sha256":"1d822140470c09a8563a2329115edb6597510e8a9c6399e475fe399ec393a51f","license":"CC-BY-SA-3.0"},{"id":"chops","file":"Côtelettes de mouton accompagnement légumes.jpg","source":"https://commons.wikimedia.org/wiki/File:C%C3%B4telettes_de_mouton_accompagnement_l%C3%A9gumes.jpg","license_url":"https://creativecommons.org/licenses/by-sa/4.0/","sha256":"42ae34e480bb419d0ed18cccf8a560555d872472b901c1448c0ae4deeb333c91","license":"CC-BY-SA-4.0"},{"id":"grilled-shrimp","file":"Crevettes grillées - Le Harenguier (Beynost).jpg","source":"https://commons.wikimedia.org/wiki/File:Crevettes_grill%C3%A9es_-_Le_Harenguier_%28Beynost%29.jpg","license_url":"https://creativecommons.org/publicdomain/zero/1.0/","sha256":"ec4af45000b9ccaae47b23d7c50896ac3064bad0baf0de6ecf9d8c71e18d3358","license":"CC0-1.0"},{"id":"boiled-plantains","file":"Plantain demi-mûr bouilli.jpg","source":"https://commons.wikimedia.org/wiki/File:Plantain_demi-m%C3%BBr_bouilli.jpg","license_url":"https://creativecommons.org/licenses/by-sa/4.0/","sha256":"041f5058831e6d3f0665e8b8ef529abe31dd84f80443fe22673f3e1bc9166d75","license":"CC-BY-SA-4.0"},{"id":"fried-rice","file":"Riz sauté à la tchadienne.jpg","source":"https://commons.wikimedia.org/wiki/File:Riz_saut%C3%A9_%C3%A0_la_tchadienne.jpg","license_url":"https://creativecommons.org/licenses/by-sa/4.0/","sha256":"ea680530b2aa471b98c2b7fd19b5c36ecca93d2792535f7c0f9033523a7ce7f0","license":"CC-BY-SA-4.0"},{"id":"fufu","file":"Fufu 1.jpg","source":"https://commons.wikimedia.org/wiki/File:Fufu_1.jpg","license_url":"https://creativecommons.org/licenses/by-sa/4.0/","sha256":"c969d48dceeb32681a400e2e8844a87ed162bda477d72c58d827556b4feb449a","license":"CC-BY-SA-4.0"},{"id":"corn-couscous","file":"Plat de couscous de maïs accompagné de légumes.jpg","source":"https://commons.wikimedia.org/wiki/File:Plat_de_couscous_de_ma%C3%AFs_accompagn%C3%A9_de_l%C3%A9gumes.jpg","license_url":"https://creativecommons.org/licenses/by-sa/3.0/","sha256":"b065c08f8cb52f6b679541b511e43ad17cc06aa5ae92489e3cd21ccee1055c00","license":"CC-BY-SA-3.0"},{"id":"potatoes","file":"Pommes de terre sarladaises 02.jpg","source":"https://commons.wikimedia.org/wiki/File:Pommes_de_terre_sarladaises_02.jpg","license_url":"https://creativecommons.org/publicdomain/zero/1.0/","sha256":"04fcd5fb77ecaca51403b56854e8ce0a466ece7fc0fbb165914509d5d78e20ec","license":"CC0-1.0"},{"id":"sandwich","file":"Sandwich on a cutting board.jpg","source":"https://commons.wikimedia.org/wiki/File:Sandwich_on_a_cutting_board.jpg","license_url":"https://creativecommons.org/licenses/by-sa/4.0/","sha256":"a8ec5d18c4c31ff0a4bb65a4a70def84601b667d87bbbdc3952f8a1d38721493","license":"CC-BY-SA-4.0"},{"id":"omelette","file":"Omelette 1.jpg","source":"https://commons.wikimedia.org/wiki/File:Omelette_1.jpg","license_url":"https://creativecommons.org/licenses/by-sa/4.0/","sha256":"e9cbe7cc2c90cd4f09f5506184f7147489cf65f82da44cbfe709afea007c41f8","license":"CC-BY-SA-4.0"},{"id":"steak","file":"Steak and onions.jpg","source":"https://commons.wikimedia.org/wiki/File:Steak_and_onions.jpg","license_url":"https://creativecommons.org/licenses/by-sa/4.0/","sha256":"7a02f649aede73de6d0ee33db6f07f432f05cb9d696d3aa5d7a92d830b86022f","license":"CC-BY-SA-4.0"},{"id":"mixed-salad","file":"Mixed-Salad-German-Cuisine.JPG","source":"https://commons.wikimedia.org/wiki/File:Mixed-Salad-German-Cuisine.JPG","license_url":"https://creativecommons.org/licenses/by-sa/3.0/","sha256":"b4764c422b12a632a74a203620b7a74cb414408b8831629687db1d5dcc3ab645","license":"CC-BY-SA-3.0"},{"id":"soup","file":"Asparagus soup (spargelsuppe).jpg","source":"https://commons.wikimedia.org/wiki/File:Asparagus_soup_%28spargelsuppe%29.jpg","license_url":"https://creativecommons.org/licenses/by-sa/4.0/","sha256":"efc387ae934d62b7eca152e144879e2ef12b4950806618169417c704e004bbcd","license":"CC-BY-SA-4.0"},{"id":"fried-fish","file":"Fried Fish 2.jpg","source":"https://commons.wikimedia.org/wiki/File:Fried_Fish_2.jpg","license_url":"https://creativecommons.org/licenses/by-sa/4.0/","sha256":"f1ae0956b2fff218ba61cbc21f3e2838cfc83b97e7d8b1ae7fa2fe4a584fc791","license":"CC-BY-SA-4.0"},{"id":"crepes","file":"Crepes dsc07085.jpg","source":"https://commons.wikimedia.org/wiki/File:Crepes_dsc07085.jpg","license_url":"https://creativecommons.org/licenses/by-sa/3.0/","sha256":"15d188db3a97437ae2ed02732293c344fe9dc66cafd7db50e2b9f0c076d08925","license":"CC-BY-SA-3.0"},{"id":"beignets","file":"Beignets at Pastis (15057250578).jpg","source":"https://commons.wikimedia.org/wiki/File:Beignets_at_Pastis_%2815057250578%29.jpg","license_url":"https://creativecommons.org/licenses/by/2.0/","sha256":"e2f955c6c1a372e05f3c4abde326c3ffbc6d81bfad42f35017252109817c2a66","license":"CC-BY-2.0"},{"id":"croissant","file":"Croissants au beurre (18953292873).jpg","source":"https://commons.wikimedia.org/wiki/File:Croissants_au_beurre_%2818953292873%29.jpg","license_url":"https://creativecommons.org/publicdomain/zero/1.0/","sha256":"84da71013a5180a83bc4c8f86967d837017e2a976231a90376b570af09dfdc89","license":"CC0-1.0"},{"id":"fruit-salad","file":"Dessert salade de fruits.jpg","source":"https://commons.wikimedia.org/wiki/File:Dessert_salade_de_fruits.jpg","license_url":"https://creativecommons.org/licenses/by-sa/4.0/","sha256":"4eb9f8ddd4fbfe9ad3cf9eb1b700bc5ba3f8061cc06f803a78685a68803df895","license":"CC-BY-SA-4.0"},{"id":"mango-juice","file":"Jus de mangue naturel (Tchad).jpg","source":"https://commons.wikimedia.org/wiki/File:Jus_de_mangue_naturel_%28Tchad%29.jpg","license_url":"https://creativecommons.org/licenses/by-sa/4.0/","sha256":"a082ede54fc6e6685e77449ccb654a289583e341c5bc048f77f6da933b3803c4","license":"CC-BY-SA-4.0"},{"id":"passion-juice","file":"Passion Fruit juice.jpg","source":"https://commons.wikimedia.org/wiki/File:Passion_Fruit_juice.jpg","license_url":"https://creativecommons.org/licenses/by-sa/4.0/","sha256":"e5958e1cf0054d06e1bd513a1ab0dcfb34a2a32806106b01beaff445f048fd07","license":"CC-BY-SA-4.0"},{"id":"watermelon-juice","file":"Watermelon juice in glass.jpg","source":"https://commons.wikimedia.org/wiki/File:Watermelon_juice_in_glass.jpg","license_url":"https://creativecommons.org/licenses/by-sa/4.0/","sha256":"c649a0c8729f7c6f3290349cf7ee2038a7e6298e164e786fc39a77e837ba1b6b","license":"CC-BY-SA-4.0"},{"id":"soursop-juice","file":"Jus de corossol dans un hôtel au Bénin.jpg","source":"https://commons.wikimedia.org/wiki/File:Jus_de_corossol_dans_un_h%C3%B4tel_au_B%C3%A9nin.jpg","license_url":"https://creativecommons.org/licenses/by-sa/4.0/","sha256":"d1038fba9531147b31dada6e001711f56bcd7e08677bbf1e1dc060a4fbffb812","license":"CC-BY-SA-4.0"},{"id":"orange-juice","file":"Jus d'orange naturel.jpg","source":"https://commons.wikimedia.org/wiki/File:Jus_d%27orange_naturel.jpg","license_url":"https://creativecommons.org/licenses/by-sa/4.0/","sha256":"923c8cae860e740e732074e7aa7ac7ee2eec552c68dd439621f2df1390e795e3","license":"CC-BY-SA-4.0"},{"id":"coffee","file":"A small cup of coffee.JPG","source":"https://commons.wikimedia.org/wiki/File:A_small_cup_of_coffee.JPG","license_url":"https://creativecommons.org/licenses/by-sa/2.0/","sha256":"cc40a7f8a16e2f879c505255f4793e72f42cb2d0512ffa27aebc35906f3b1689","license":"CC-BY-SA-2.0"},{"id":"mocktail","file":"Mocktail Margarita - Food for Friends 2026-03-09.jpg","source":"https://commons.wikimedia.org/wiki/File:Mocktail_Margarita_-_Food_for_Friends_2026-03-09.jpg","license_url":"https://creativecommons.org/publicdomain/zero/1.0/","sha256":"5ee7c4d42596e86dd0fb2a1f1ced8f3803f2d4ec67e46cb6f30fab97db0fa9e1","license":"CC0-1.0"},{"id":"smoothie","file":"Kiwi Smoothie.jpg","source":"https://commons.wikimedia.org/wiki/File:Kiwi_Smoothie.jpg","license_url":"https://creativecommons.org/publicdomain/zero/1.0/","sha256":"bbf6315de3cb5f54a4f0d03b183122136f8d9f9e9ae9a4969844ddc4712c7544","license":"CC0-1.0"},{"id":"cocktail","file":"IBA Cocktail Angel Face (28068833805).jpg","source":"https://commons.wikimedia.org/wiki/File:IBA_Cocktail_Angel_Face_%2828068833805%29.jpg","license_url":"https://creativecommons.org/licenses/by-sa/2.0/","sha256":"af4644ce8b4ef6bacba7422ca76a10e16377a28c6120a50b228cf8e9088c77bf","license":"CC-BY-SA-2.0"},{"id":"p1-14-1","file":"Bâton de manioc.jpg","source":"https://commons.wikimedia.org/wiki/File:B%C3%A2ton_de_manioc.jpg","license_url":"https://creativecommons.org/licenses/by-sa/4.0/","sha256":"ab1bc51ddfc41409ce3618e9d332b504a4273d1d915cf6eda64dd6b90aeccb0b","license":"CC-BY-SA-4.0"},{"id":"p1-22-1","file":"Phoenix chicken spaghetti dish Old Spaghetti Factory restaurant.JPG","source":"https://commons.wikimedia.org/wiki/File:Phoenix_chicken_spaghetti_dish_Old_Spaghetti_Factory_restaurant.JPG","license_url":"https://creativecommons.org/publicdomain/zero/1.0/","sha256":"286a5704391c3e20a9ebf7b343de89f500ea8dc77c33f684201bd4b2c3642194","license":"CC0-1.0"},{"id":"p1-42-2","file":"Glass of rosé wine Margate Kent England.jpg","source":"https://commons.wikimedia.org/wiki/File:Glass_of_ros%C3%A9_wine_Margate_Kent_England.jpg","license_url":"https://creativecommons.org/licenses/by-sa/4.0/","sha256":"0182da92fa0c4cc8bb63a39c4d0d79e2552ce33e1bca860556c616f4bf167f0b","license":"CC-BY-SA-4.0"},{"id":"p1-03-2","file":"Fufu accompagné d'une sauce arachide au poulet.JPG","source":"https://commons.wikimedia.org/wiki/File:Fufu_accompagn%C3%A9_d%27une_sauce_arachide_au_poulet.JPG","license_url":"https://creativecommons.org/licenses/by-sa/4.0/","sha256":"8739778d5b79b29c8f27ab1325eb34f86b24a09c8888a91163a21bf00afaaec9","license":"CC-BY-SA-4.0"},{"id":"p1-15-2","file":"Water fufu and eru 03.jpg","source":"https://commons.wikimedia.org/wiki/File:Water_fufu_and_eru_03.jpg","license_url":"https://creativecommons.org/licenses/by-sa/4.0/","sha256":"0b1fb6dc4f0af701b208534fea7df092af579be12a7591489d6c72cdfd8e94c0","license":"CC-BY-SA-4.0"},{"id":"p1-43-2","file":"Cognac glass.jpg","source":"https://commons.wikimedia.org/wiki/File:Cognac_glass.jpg","license_url":"https://creativecommons.org/licenses/by-sa/3.0/","sha256":"1646a99041cb97e0ca7445941f692f508a6f8133687cbb8d6e71f8386ba400ff","license":"CC-BY-SA-3.0"},{"id":"p1-47-1","file":"Peppermint liqueur in a glass.jpg","source":"https://commons.wikimedia.org/wiki/File:Peppermint_liqueur_in_a_glass.jpg","license_url":"https://creativecommons.org/licenses/by-sa/4.0/","sha256":"be4545367269774e911810e1511707450dc357eef5b623cd02820d1a459992da","license":"CC-BY-SA-4.0"},{"id":"p1-17-1","file":"Bouillie d'igname.JPG","source":"https://commons.wikimedia.org/wiki/File:Bouillie_d%27igname.JPG","license_url":"https://creativecommons.org/licenses/by-sa/4.0/","sha256":"9d07f8a26901ccfb65036125781b462480c1947a456a88e39905ad7d4f626b2c","license":"CC-BY-SA-4.0"},{"id":"p1-21-1","file":"Hamburger with beef bacon.jpg","source":"https://commons.wikimedia.org/wiki/File:Hamburger_with_beef_bacon.jpg","license_url":"https://creativecommons.org/licenses/by-sa/4.0/","sha256":"1e71b563839097c69ac855f980d9dc17deb21f3c207949a3857eaf2486713ed7","license":"CC-BY-SA-4.0"},{"id":"p1-25-1","file":"Glass of cold mineral water.jpg","source":"https://commons.wikimedia.org/wiki/File:Glass_of_cold_mineral_water.jpg","license_url":"https://creativecommons.org/licenses/by-sa/2.0/","sha256":"bae06ae2d0bfbf984e5d68fc3b15a7ef2432761da1c711f909aff37489ec5d0a","license":"CC-BY-SA-2.0"},{"id":"p1-29-2","file":"Tea cup (Unsplash).jpg","source":"https://commons.wikimedia.org/wiki/File:Tea_cup_%28Unsplash%29.jpg","license_url":"https://creativecommons.org/publicdomain/zero/1.0/","sha256":"0981aaa3491321ebca606d00f6cbf74eccd7e7a15c57f8ea4817667f47e73a82","license":"CC0-1.0"},{"id":"p1-16-1","file":"Cooked cocoyam.jpg","source":"https://commons.wikimedia.org/wiki/File:Cooked_cocoyam.jpg","license_url":"https://creativecommons.org/licenses/by-sa/4.0/","sha256":"c147044a7883fc4e375fbf21ad27d18df5c4883cca5cc3947a0b48e2288b1ee1","license":"CC-BY-SA-4.0"},{"id":"p1-24-1","file":"Crème glacée framboise & crème chantilly.jpg","source":"https://commons.wikimedia.org/wiki/File:Cr%C3%A8me_glac%C3%A9e_framboise_%26_cr%C3%A8me_chantilly.jpg","license_url":"https://creativecommons.org/licenses/by-sa/3.0/","sha256":"148aee88983c09576649c6f638a9b4364047831e33aa378d09833bc7e2fa7409","license":"CC-BY-SA-3.0"},{"id":"p1-44-1","file":"Rhum.JPG","source":"https://commons.wikimedia.org/wiki/File:Rhum.JPG","license_url":"https://creativecommons.org/licenses/by-sa/3.0/","sha256":"03e6fffcfa663c576021552cc7496f2431ffab06b71cd7ca1460966ccb8e21e9","license":"CC-BY-SA-3.0"},{"id":"p2-bobolo-1","file":"Bobolo dans un restaurant africain à Lyon (2019).jpg","source":"https://commons.wikimedia.org/wiki/File:Bobolo_dans_un_restaurant_africain_%C3%A0_Lyon_%282019%29.jpg","license_url":"https://creativecommons.org/licenses/by-sa/4.0/","sha256":"dbe72dffa447a692ca6810190e1ed837d0b1afe20008236548ed9d36c453467c","license":"CC-BY-SA-4.0"},{"id":"p2-plantain-2","file":"Fried ripe plantain.jpg","source":"https://commons.wikimedia.org/wiki/File:Fried_ripe_plantain.jpg","license_url":"https://creativecommons.org/licenses/by-sa/4.0/","sha256":"12f8d915819fe41e32ab55ca8f3e6a7362f6faf9bd391579d3dc10a9409e99a0","license":"CC-BY-SA-4.0"},{"id":"p2-sausage-1","file":"Sausages on a Grill.jpg","source":"https://commons.wikimedia.org/wiki/File:Sausages_on_a_Grill.jpg","license_url":"https://creativecommons.org/licenses/by-sa/2.0/","sha256":"c027df962bdc0889bc448a49767b86374f891ea29168ba4b06438f327b020a37","license":"CC-BY-SA-2.0"},{"id":"p2-soda-2","file":"Drink-341489.jpg","source":"https://commons.wikimedia.org/wiki/File:Drink-341489.jpg","license_url":"https://creativecommons.org/publicdomain/zero/1.0/","sha256":"9e477eeccd3baa0081bdb5b8190a82d5fb585cb11b9aa6886b49f06eeb380ae8","license":"CC0-1.0"}]}
+          CAT
+          cat > hd.json <<'LOCK'
+          {
+            "ndole": [
+              "51979e71bbe46a6bf9799911983ab45382406e0b6473f73d2ded432c366b4262",
+              "CC0-1.0",
+              3264,
+              2448,
+              3625755,
+              "55da143e5b76e823918b62e403f47e4ce2c79f15aa206902a3b4328a12f5df2e",
+              1920,
+              1440,
+              645722,
+              "c921acff98d6a59a5b03d2f8ae8e8f2f2041f5bbd04af9f6d36c13f7368faa35"
+            ],
+            "poulet-dg": [
+              "fd5910e87342e74b018bde63a89cc78a86bf53ddfcaa7918f4f5aec694c9ebd3",
+              "CC-BY-SA-3.0",
+              4552,
+              2984,
+              2191287,
+              "699c25b440329b21e4ed81b65b8ae129f88bb021db9709a377e59b7c461370fc",
+              1920,
+              1259,
+              293262,
+              "bd636098defa66beb9b9543df07293d2099917219127fa2a3630ee00965d4e1c"
+            ],
+            "eru": [
+              "93ea15caafefb5f7a70ccabc6e51ece7038443d9bf27d6798f71f45051799155",
+              "CC-BY-SA-4.0",
+              4608,
+              3072,
+              4673755,
+              "a6bd0ad663d181be93dd7973b3694f0f0dba1af4e72c34c9f945e2dc7ac50a2e",
+              1920,
+              1280,
+              159352,
+              "d7acbdf6e0eb86e844d304e5962100668a0fd0548b5a871af9d2f50f1f6fcb54"
+            ],
+            "fish": [
+              "b66fadfa39c1407fac7268916c53d502d7834ec27f5741e1177574a8a7bc216e",
+              "CC-BY-SA-3.0",
+              4884,
+              3009,
+              9427973,
+              "3b01bb84a8cbe8427ef272fbb00e8122e51f2c5e6db6e2b9442f2c7a0ddd0922",
+              1920,
+              1183,
+              181892,
+              "030fb1ba5b8089b1fdd61b1282269c14f47950c7a98659f323e3a5e54c1cff63"
+            ],
+            "kati": [
+              "aac419761d20c9e6abd960ba34a662d5124fbb72acf45a2183d25674a37d7ffd",
+              "CC-BY-SA-4.0",
+              8000,
+              6000,
+              7358120,
+              "087f2fa5dfd08e144ffe78c670c2c7987f05d0180d23fb54632a1231a1420f05",
+              1920,
+              1440,
+              71270,
+              "163612af3a07dd9cb9b72cd29752ec25c14933278a6ded78f8ebca253096cff8"
+            ],
+            "achu": [
+              "72a9d8d51a3d45608e44466e06f03ea3b6997be62252e47ef9063fefce20e033",
+              "CC0-1.0",
+              4032,
+              3024,
+              2648409,
+              "26e1467d7bdac6f27f45ce1555efadc8ff011ee202f3501438f1b6ab78d68883",
+              1440,
+              1920,
+              315980,
+              "2c6fca08077c7a23ceff50031f7184a735c323eb8c07898c661438164f24edc2"
+            ],
+            "koki": [
+              "a1d857fa429206db6acfb20dce26e31aa082dc4889f99ee5ec15845e304bb674",
+              "CC-BY-SA-4.0",
+              1728,
+              2328,
+              1354641,
+              "f0af860dd284eacc86471c08ac0cbe2d7e31749ebdb0c07c9f80678392755797",
+              1425,
+              1920,
+              440600,
+              "98626eee73eb7164a083d53f768e692dfbc42666f07746b447c04a87ae5e3f7d"
+            ],
+            "kondre": [
+              "05cf36d7fcb063cc4dd8eb7d39f0264c1b166dd42df3ee4e73a2ad7f85cd1f7e",
+              "CC-BY-SA-4.0",
+              5616,
+              3744,
+              20941690,
+              "5ba360e0b45af959b47d4e9670a33391a21b689f841807e4a478404fbf839e30",
+              1920,
+              1280,
+              101988,
+              "85ceaed5822a234cf2c2a5599001b2f81811931b9722c78aca74024af8757e40"
+            ],
+            "sanga": [
+              "a8220cbb39af70110f05e2a95d6a06af1be09420256da3ec64377c135255b594",
+              "CC-BY-SA-4.0",
+              4000,
+              2250,
+              1843978,
+              "b2ded4ca0d38a963111632abd448a8df43983ed7919cdb685ddda8cfd61cccee",
+              1920,
+              1080,
+              179932,
+              "4788d5a7bcc1b88629ca84b15db97eec4c39691df49cb66ea3c3833773e5557f"
+            ],
+            "bissap": [
+              "2549e1cf7943e71b56a9a4a1a7a67db52ffe202031aa4e5ae5b800a47fc2bcc7",
+              "CC-BY-SA-4.0",
+              6000,
+              3376,
+              5570560,
+              "61a1372524b2e8ab26e358fc0dee3661144b6e7a92e4f84de4aef60c38269a18",
+              1920,
+              1080,
+              135652,
+              "d7260cf2fca1820fb93613ad1aed7875e0547798d8ac4b673eae2d54e6a2d802"
+            ],
+            "chicken": [
+              "8c9b8586d67d61019ca7dcbef37cebd636e8e48f7a5ff79db1d57538cab0edfb",
+              "CC-BY-SA-4.0",
+              4000,
+              3000,
+              1600267,
+              "b09cf48ee040c10a0caec3464e7a6ec98bbfdae9872b4d5ea4b31f4238cb499d",
+              1920,
+              1440,
+              150264,
+              "f439af8066d6da8c826e08c45371c3631879295bf790fd8a7fb38d040564ea1d"
+            ],
+            "ginger": [
+              "3a3772c2c7029b993b146527ff1c469bca5fb2b7386644e8057b0fdd6d872a08",
+              "CC-BY-SA-4.0",
+              2480,
+              3508,
+              239838,
+              "dd627678ceb6c8fe61d60199224bc61472b507d0250239e247cbc60d57582302",
+              1357,
+              1920,
+              19266,
+              "c3357489d003ea60ff5faaa0731f26dfbecbe57cb04b963c26aa45952c6aecc4"
+            ],
+            "whisky-glass": [
+              "c8943ae0b4bbbc70c47f82124144fdccd94bf6dbb4f637844f3e5eb7f80838d1",
+              "CC-BY-SA-4.0",
+              2764,
+              4080,
+              2453790,
+              "6c0f701ceeabe5a6c83815648995bb51332c84c18fdce742bd057d08c4a5ba90",
+              1301,
+              1920,
+              51838,
+              "03f31f7417271208533f0555608e77c947cde09fea940c7a09f3cd85aeb6af24"
+            ],
+            "red-wine": [
+              "2161d4a2beb64b95e80ba7f515f54557f7d7760d43d3b147667aa3e67b0c0284",
+              "CC0-1.0",
+              4928,
+              3264,
+              2016724,
+              "f5c366b30cb0afd97a36c3a295b1b65863f890bdf70ee480a3d2e7369193ef73",
+              1920,
+              1272,
+              58568,
+              "a573c490a32b8f3fdac268563918e815fa0abdd426bb42661d941b41a9061b22"
+            ],
+            "champagne-glass": [
+              "f699cfa83951991654ce5822554a04d5a5debad0619262f69c8ad02efa7d8752",
+              "CC0-1.0",
+              3264,
+              2448,
+              3099537,
+              "666acf72b49335a2787216495172f7dc7bad7a497edfb8b3e8cb3bba449d7ee8",
+              1920,
+              1440,
+              234888,
+              "c4a2a741d27b16d8c94e960a949413e7713d8eb89abcafcf4bb0a0e9addc2e40"
+            ],
+            "ndole-royal": [
+              "09b64f7ae69e6e97560ffd30eb94249dd806b8c3415f11ad3c12ed5d69575dfc",
+              "CC-BY-SA-4.0",
+              4032,
+              3024,
+              7405247,
+              "acafed45e5d018ab6bf5321c46194f5c3515c6cff1028cbca6ac7b03db0309e7",
+              1920,
+              1440,
+              556064,
+              "57cb816353a7a74840f1f504206e28d3e7771766b3f872034ff598dea338d484"
+            ],
+            "okok": [
+              "1920a639fe3b2baea14dac4f8cead173831aa8191396e87db56d28833240a386",
+              "CC-BY-SA-4.0",
+              4608,
+              3072,
+              5048219,
+              "c77d2632eaa173c78c6381297cefde91490e79656d4ece24e5694854c714a46e",
+              1920,
+              1280,
+              154148,
+              "f08e836b2ee7e984ec603e8f438b99695fb91cdc920c5d15ef4a8d47a62cbf3c"
+            ],
+            "ekwang": [
+              "c02b7fb6879d5ba7226151792ab6e6e14ab49241ed4b9e4caa96f60aff8af8d5",
+              "CC-BY-SA-4.0",
+              1536,
+              2048,
+              735724,
+              "d619bb6fbfdf257249042b442f97af8fc6212e2ca2f23d35c98f01386cd816a4",
+              1440,
+              1920,
+              140104,
+              "b95e1993507fc452596ca7b241d54eb9b9a742ce4a56bc20faffb910d38381e6"
+            ],
+            "miondo": [
+              "f1e5251ce7cf795347070469e22456ed17222ee33bfbefa7d643614405af3417",
+              "CC-BY-SA-4.0",
+              1969,
+              1313,
+              358001,
+              "3323cda1bf02e2f911e657b349d257217a478d12acf9d70a0fe42f7207f08341",
+              1920,
+              1280,
+              343720,
+              "5780e8ce16595177a2a2f73cd45851af621405ee89fe61248240221683270193"
+            ],
+            "fries": [
+              "bf2b0dd05727f074fee8b9bd9c43fd1f4fc3da655d7b48bfa45657ef041e4e3e",
+              "CC-BY-SA-4.0",
+              5184,
+              3456,
+              4775167,
+              "b9aa2fe70f2b919d31b24bd87f75a950b14eee6825161fb28192e73874d3f059",
+              1920,
+              1280,
+              136180,
+              "fdd7a3f11200f23f8f360f513b2de2bc1cf00b0aa07f0f878801ad0a974a3d81"
+            ],
+            "pizza": [
+              "cd176605240112c0ea2a4a9e59974230d17408b54043db47a17d150ce529535d",
+              "CC-BY-SA-4.0",
+              3845,
+              4646,
+              2826248,
+              "3c6c8540a1625b2bd616286dd6fc67c2505b1e0068cfb2195bed0ac8707fd84b",
+              1589,
+              1920,
+              474384,
+              "e096ab5233aad2f97b813bf4a8779bdff256809d7e604a7cdbaa91a28476c375"
+            ],
+            "grilled-pork": [
+              "bbbcac6a3b7aba60a683c02a28f1572c22a826d95072674597cf904f711ba0ac",
+              "CC-BY-SA-4.0",
+              4896,
+              3264,
+              3472546,
+              "91799498cd296a0aa3b7c2645d06b16788d37a4e1429d2b91cc983ab13382561",
+              1920,
+              1280,
+              267350,
+              "fc6b055af60cb7fa7ff053508bbf80a9e67771dca6598a320e5b9ddc742aefa4"
+            ],
+            "pistachio-sauce": [
+              "a003687c81601bde0c7b2ffbfaefdc2a97778082851baba417a31dbe360474b9",
+              "CC-BY-SA-4.0",
+              3264,
+              2448,
+              2984529,
+              "b687c8e0b442f28dcbe947b84cb01c9791f191436c25a48bb163f80c54a4e1a7",
+              1440,
+              1920,
+              322032,
+              "2647fc71539b72cb64c13db2895b519a3330fe2cc973c9a242a1b66f0e3e0051"
+            ],
+            "beans": [
+              "33b8b893e4269bc64c7e251fb02e630664d7c1fba5ae0cbb6eb28b46d7dbbbb3",
+              "CC-BY-SA-4.0",
+              4032,
+              3024,
+              1882653,
+              "8423bd81b36df56566dd1e7e673c5602f010612382b5f1a2e4d8f3a4c9946a9d",
+              1440,
+              1920,
+              236206,
+              "c2391ff91e392da2cde96c2da8411e498996d97cb62a8e56863372d974b34cda"
+            ],
+            "grilled-bass": [
+              "4f211358d156a4d5dc85cafd7251644363c1c008dcb77b361c66c796b8d376c9",
+              "CC-BY-SA-4.0",
+              4080,
+              3060,
+              4937221,
+              "c7a93068c167d3c536626aa52115b6a88e10ebe96555bf2b261d0ccc847ca1c2",
+              1440,
+              1920,
+              442386,
+              "d12230f8765ef04aaf66fa501595c7802c3ab5be81ac9065e7fdf51c347820b6"
+            ],
+            "tilapia": [
+              "24137f3bd5ed543f1c94d59ba821a5aa6c6156c03d6770d112c739762dbff85c",
+              "CC-BY-SA-4.0",
+              4928,
+              3264,
+              2237196,
+              "d4e60cc752d598c99d01f11aba6925ebed730b4421884aa9305b6e05302f4471",
+              1920,
+              1272,
+              199534,
+              "64c4578d1e313bed1753c22f005bd2e85879448ceaeb5db090d2ad8c762b7c41"
+            ],
+            "chicken-skewers": [
+              "f89c76f17720fa25cec41365b95b8cc8bad2d6f2289356dba1ceb1ecf3bf14ad",
+              "CC0-1.0",
+              3024,
+              4032,
+              8725139,
+              "b894d729937d80e8e4acc6a66eb05698b88c10ea62d8483efa9801977b02104d",
+              1440,
+              1920,
+              523702,
+              "2f16a9bf90dafe4087e6db07604eb8b600703e7d006ff10ff69970e21b4c6b05"
+            ],
+            "pork-ribs": [
+              "1d822140470c09a8563a2329115edb6597510e8a9c6399e475fe399ec393a51f",
+              "CC-BY-SA-3.0",
+              2551,
+              2308,
+              3834705,
+              "4837ba660e11a30336d470383efa10644c0fe34fb06be60c90014ea1e388dc3a",
+              1920,
+              1737,
+              416712,
+              "0d4b0467e3224215db4b3538454db43ebb8b38963dee10b1b1483ebbe789e622"
+            ],
+            "chops": [
+              "42ae34e480bb419d0ed18cccf8a560555d872472b901c1448c0ae4deeb333c91",
+              "CC-BY-SA-4.0",
+              4080,
+              3060,
+              3549426,
+              "a297fd65d085c25e7bd7e5a8f866166acc5ab7824aaf8ee5fb4a059a78886e54",
+              1440,
+              1920,
+              260696,
+              "fefbc3ae1a18c1cffb9b242c8961507773aa891ea6a8ee588bfc1a9b10ac2f4c"
+            ],
+            "grilled-shrimp": [
+              "ec4af45000b9ccaae47b23d7c50896ac3064bad0baf0de6ecf9d8c71e18d3358",
+              "CC0-1.0",
+              2362,
+              2362,
+              1198616,
+              "c66ba231f8749c49eadeb0ba8363f0eedd844fcb3b1bfce5dba3d74b7c5952c2",
+              1920,
+              1920,
+              312506,
+              "0f7d4ee749f2edcf65437bd36274a447a5adce78d56ae67ff4afedd57c69558c"
+            ],
+            "boiled-plantains": [
+              "041f5058831e6d3f0665e8b8ef529abe31dd84f80443fe22673f3e1bc9166d75",
+              "CC-BY-SA-4.0",
+              2588,
+              1456,
+              224970,
+              "6b2759ede05808d512bd5ddb4cea06f3ac09f1dcd4aa77927ba09943fddac7ec",
+              1920,
+              1080,
+              130420,
+              "1708451fe38c9c80fc61bc1cd193af4a5334bd71d45f1e0bb418a55f32d8439b"
+            ],
+            "fried-rice": [
+              "ea680530b2aa471b98c2b7fd19b5c36ecca93d2792535f7c0f9033523a7ce7f0",
+              "CC-BY-SA-4.0",
+              5184,
+              3456,
+              5132248,
+              "5fd17323de49ee1121e4b7e00d6f5d9ba127490b638969c81aa7f090445f6f01",
+              1920,
+              1280,
+              146078,
+              "a93141103010a391e5ef273eaac0353f4d2e2b0f49392e5123f7a2e72012c726"
+            ],
+            "fufu": [
+              "c969d48dceeb32681a400e2e8844a87ed162bda477d72c58d827556b4feb449a",
+              "CC-BY-SA-4.0",
+              1685,
+              1685,
+              569098,
+              "5ff89535d51d8395e7cdf69620b3674891732b1f098ad6e29c0d926bddb9c3cc",
+              1685,
+              1685,
+              78240,
+              "36a8b22e933e003180f10a728b314bcccfff067dd535771a01f9446f5adb60bd"
+            ],
+            "corn-couscous": [
+              "b065c08f8cb52f6b679541b511e43ad17cc06aa5ae92489e3cd21ccee1055c00",
+              "CC-BY-SA-3.0",
+              2178,
+              1305,
+              425590,
+              "3de8cac8f62dc04f078bdcd8be35b2180cd429ebc6380c6487b116e655e50561",
+              1920,
+              1150,
+              136284,
+              "663ef3e8a28186441e92c8e3f63c7f47827e2c2b45d43fc8c7dc4afd995a3c07"
+            ],
+            "potatoes": [
+              "04fcd5fb77ecaca51403b56854e8ce0a466ece7fc0fbb165914509d5d78e20ec",
+              "CC0-1.0",
+              1600,
+              1200,
+              634271,
+              "a9682de4796f13596cd3eb9a4d4c3da4315d05d49f86a719c01dae6e0877a7c2",
+              1600,
+              1200,
+              227044,
+              "e7b6e20b3335e8944f50f5089bfc590612b2a2c3becb9db183725d8705b7af13"
+            ],
+            "sandwich": [
+              "a8ec5d18c4c31ff0a4bb65a4a70def84601b667d87bbbdc3952f8a1d38721493",
+              "CC-BY-SA-4.0",
+              2000,
+              1244,
+              531532,
+              "eca1172774268dcd5e52845b7263735e3c991d98e8618a0588763127d9b9e372",
+              1920,
+              1194,
+              357902,
+              "791f180c4e911dc79414ac72e26f7347f87f21b97f8ea4bf5dfcee46d3fdf912"
+            ],
+            "omelette": [
+              "e9cbe7cc2c90cd4f09f5506184f7147489cf65f82da44cbfe709afea007c41f8",
+              "CC-BY-SA-4.0",
+              4032,
+              3024,
+              6200204,
+              "e6b93bf9eb9abca61126af2fde3dcfb5b09f7fa76b755c9429d6006a64d2a565",
+              1440,
+              1920,
+              236790,
+              "01e796b9609e049bf043519bcc9a57110c0e80163fe0ec6687e2d35c4ed30c93"
+            ],
+            "steak": [
+              "7a02f649aede73de6d0ee33db6f07f432f05cb9d696d3aa5d7a92d830b86022f",
+              "CC-BY-SA-4.0",
+              2560,
+              1920,
+              1261764,
+              "2ee7160c12b4e1bc793888862093a58b619327b601e53e174a8ef4f99add147d",
+              1920,
+              1440,
+              388224,
+              "60d2e6c816f2df066aa4409875f57524b46cd872cabd4b15b2700ecb4b05ff55"
+            ],
+            "mixed-salad": [
+              "b4764c422b12a632a74a203620b7a74cb414408b8831629687db1d5dcc3ab645",
+              "CC-BY-SA-3.0",
+              4000,
+              3000,
+              3079081,
+              "8df99c3e63fcb3fc69b38f4ddeee1d097298b2bc6ee6a702e29d5700bac9a5b7",
+              1920,
+              1440,
+              292798,
+              "d1c19f35efd40bf608f578d89ea9a9e9840d9b870a335c60d8a428a58b089d52"
+            ],
+            "soup": [
+              "efc387ae934d62b7eca152e144879e2ef12b4950806618169417c704e004bbcd",
+              "CC-BY-SA-4.0",
+              4472,
+              3168,
+              7786218,
+              "eb642e82743a7e7900181d556690282bc4930806094f3cc47f3d27b536024d74",
+              1920,
+              1360,
+              789802,
+              "136692cad30ec4c8864f899705603e540335f5e8fb0fd334ce8c12a0e9b97815"
+            ],
+            "fried-fish": [
+              "f1ae0956b2fff218ba61cbc21f3e2838cfc83b97e7d8b1ae7fa2fe4a584fc791",
+              "CC-BY-SA-4.0",
+              4032,
+              3024,
+              5212642,
+              "52df90051a0709b3dd982f460fbfbd0153f66d9d11e91af3b38162a9be8dd691",
+              1440,
+              1920,
+              261400,
+              "d9c27d69081c725595cb1ce0b1f8a1d2ec7ac9dd942d204535d1f487e30be07c"
+            ],
+            "crepes": [
+              "15d188db3a97437ae2ed02732293c344fe9dc66cafd7db50e2b9f0c076d08925",
+              "CC-BY-SA-3.0",
+              2052,
+              1240,
+              368893,
+              "926ac534e023ad1e64c174e8e2a8225bcaa6f75dfa46536235d6fade4ca69751",
+              1920,
+              1160,
+              165196,
+              "9011497af7a49e1e7173003437f517841ebaef515853839b215189dd907def27"
+            ],
+            "beignets": [
+              "e2f955c6c1a372e05f3c4abde326c3ffbc6d81bfad42f35017252109817c2a66",
+              "CC-BY-2.0",
+              5424,
+              3616,
+              1434275,
+              "17c4c680f67a5299f97d638b706a9e64efe0e52700ec805b70efb86da1d840fa",
+              1920,
+              1280,
+              161010,
+              "e767b8de580cd4609473719acaa2f4547f2c99e3cf339035d676bfe1f37ea1cd"
+            ],
+            "croissant": [
+              "84da71013a5180a83bc4c8f86967d837017e2a976231a90376b570af09dfdc89",
+              "CC0-1.0",
+              1200,
+              1600,
+              432913,
+              "bc899563f7f7aff1476ce714bc56a32a17649cba383b96b8ac7e830343f584b5",
+              1200,
+              1600,
+              163522,
+              "2b8e815180d544796d5b14ac849f95f4012049a6079bada5d09deb4e2568f192"
+            ],
+            "fruit-salad": [
+              "4eb9f8ddd4fbfe9ad3cf9eb1b700bc5ba3f8061cc06f803a78685a68803df895",
+              "CC-BY-SA-4.0",
+              3104,
+              3104,
+              2465522,
+              "2e3ac1fba73b1ed4c5f548f210ee52d7db5b48e548476446d0265a7c429071eb",
+              1920,
+              1920,
+              124754,
+              "326ae05a12ae8c13faaa6100bdcdb033bd853f8f961589539bf4dfd18f1f8be8"
+            ],
+            "mango-juice": [
+              "a082ede54fc6e6685e77449ccb654a289583e341c5bc048f77f6da933b3803c4",
+              "CC-BY-SA-4.0",
+              4000,
+              3000,
+              2281117,
+              "d0c21a17f0821af78a7378bbaf9a90322361be0aac445eeb72ee302f98ce0540",
+              1440,
+              1920,
+              206016,
+              "be206c6255aaf1adbd911d49ced074be0250117b88fc3b2ddd0e34162193d8fc"
+            ],
+            "passion-juice": [
+              "e5958e1cf0054d06e1bd513a1ab0dcfb34a2a32806106b01beaff445f048fd07",
+              "CC-BY-SA-4.0",
+              2048,
+              1536,
+              1627012,
+              "9bc29d9a14cafe813c7508a417e99b32e1e74787d3630ad20c321c4b9a905ff6",
+              1440,
+              1920,
+              240160,
+              "d59345eb1de5952ee311eea3563c4fe95bbac6af3b5d0351ffe96113f17372ae"
+            ],
+            "watermelon-juice": [
+              "c649a0c8729f7c6f3290349cf7ee2038a7e6298e164e786fc39a77e837ba1b6b",
+              "CC-BY-SA-4.0",
+              960,
+              1280,
+              73432,
+              "981fe85f6311ca0e14bd15126973c4be7fe706a7b3b2aede1c3e979dd71aef93",
+              960,
+              1280,
+              47048,
+              "51b7dfa6198a022c14e728a60146deb56fe926b35322e1ac161c3bdc9812edde"
+            ],
+            "soursop-juice": [
+              "d1038fba9531147b31dada6e001711f56bcd7e08677bbf1e1dc060a4fbffb812",
+              "CC-BY-SA-4.0",
+              3120,
+              4160,
+              4642553,
+              "e0582b2d156161fbd5d88301b800e71ecbf8b3286e27533ffd0396b91953908b",
+              1440,
+              1920,
+              259736,
+              "fd13d9c5680027e235a08aa741297ac2a9a54e4b90aa0f20480de030ee040f26"
+            ],
+            "orange-juice": [
+              "923c8cae860e740e732074e7aa7ac7ee2eec552c68dd439621f2df1390e795e3",
+              "CC-BY-SA-4.0",
+              2976,
+              3244,
+              1277211,
+              "2f8e7ec3998b72904622e1a1b48d2d65d53c0269c3870fab520c5bdd9200d442",
+              1761,
+              1920,
+              206010,
+              "356f961fa7771980712f2805ab266b962618c7591786be0ff6ce602948b30184"
+            ],
+            "coffee": [
+              "cc40a7f8a16e2f879c505255f4793e72f42cb2d0512ffa27aebc35906f3b1689",
+              "CC-BY-SA-2.0",
+              1600,
+              1200,
+              401623,
+              "a3a5ad6f98018be9c3b8b26a5c15d426fe598067a1a70fc381a6258cd3db96f8",
+              1600,
+              1200,
+              90068,
+              "f54fe831ddca98d6ffa0105c1ced1e7d97694dd27211ba5a1a2639fbe4f0e562"
+            ],
+            "mocktail": [
+              "5ee7c4d42596e86dd0fb2a1f1ced8f3803f2d4ec67e46cb6f30fab97db0fa9e1",
+              "CC0-1.0",
+              6144,
+              8160,
+              7319583,
+              "451074dc173a6dc1ce113dba0ce5902c6a1b594c087cb29484e9f52a9e1c3773",
+              1446,
+              1920,
+              189568,
+              "9097fcc7c5cab800346d81eb6c36da604695250b3f7c729bab5678e6fc9a3c31"
+            ],
+            "smoothie": [
+              "bbf6315de3cb5f54a4f0d03b183122136f8d9f9e9ae9a4969844ddc4712c7544",
+              "CC0-1.0",
+              3663,
+              3486,
+              9219880,
+              "fe916116f20f25d58804eca6f4c669e75594f78a044591427079f3c2b660df83",
+              1920,
+              1827,
+              223668,
+              "3aeeed62417df8d42676314ce07a25f71bf5a351a7d92932456c26d874d5575f"
+            ],
+            "cocktail": [
+              "af4644ce8b4ef6bacba7422ca76a10e16377a28c6120a50b228cf8e9088c77bf",
+              "CC-BY-SA-2.0",
+              3264,
+              2448,
+              1503653,
+              "f4131a9983bfb347d39c8ff5fc8365f9e6707f0dd4de44b1a1a9af835eef5d37",
+              1920,
+              1440,
+              215486,
+              "d21e09da450c485b4fe08fc4479a099748e41a7f984f4caff2eb1debc109de78"
+            ],
+            "p1-14-1": [
+              "ab1bc51ddfc41409ce3618e9d332b504a4273d1d915cf6eda64dd6b90aeccb0b",
+              "CC-BY-SA-4.0",
+              3024,
+              4032,
+              2159284,
+              "f088a2fbc8b328812f81c7707c7994928ddd5b40af617819c0699aa0c1009fe1",
+              1440,
+              1920,
+              353974,
+              "fe24614931692d2fdcece80f4f64b1a63453b2f4a413b84762d71efae00c3b1a"
+            ],
+            "p1-22-1": [
+              "286a5704391c3e20a9ebf7b343de89f500ea8dc77c33f684201bd4b2c3642194",
+              "CC0-1.0",
+              2592,
+              1944,
+              787034,
+              "08ce5df34a22ca76c0db0227795c9d2877a8993ff06c559d0899b06c0b19b099",
+              1920,
+              1440,
+              192780,
+              "4007c3c89515d600d4a9dece7dc8ab5bc48a1423893a0db064b926e418bac49e"
+            ],
+            "p1-42-2": [
+              "0182da92fa0c4cc8bb63a39c4d0d79e2552ce33e1bca860556c616f4bf167f0b",
+              "CC-BY-SA-4.0",
+              2456,
+              3000,
+              3240346,
+              "deef785a36d1a5b8accde9397ecd2405593e86185b1bbefd7868e5abfbe33464",
+              1572,
+              1920,
+              84162,
+              "cb3350f1ae7d01cb24fc974661f34ec1c398335918b7a164494965c22b75dd52"
+            ],
+            "p1-03-2": [
+              "8739778d5b79b29c8f27ab1325eb34f86b24a09c8888a91163a21bf00afaaec9",
+              "CC-BY-SA-4.0",
+              4288,
+              3216,
+              3337428,
+              "afb6298de9e16619aac9095bdb47882aa4ac8f0eac384fb102339685a135e56b",
+              1920,
+              1440,
+              214884,
+              "5bca66b0bf7932e89475bf4391e2714d9d9e852ab6f0bade7c4fb88b3d35bc2b"
+            ],
+            "p1-15-2": [
+              "0b1fb6dc4f0af701b208534fea7df092af579be12a7591489d6c72cdfd8e94c0",
+              "CC-BY-SA-4.0",
+              2588,
+              1456,
+              571902,
+              "e42da357058b12ebf271f3ffec3a068deb1970b15e259bc01cac3c932bfab77a",
+              1920,
+              1080,
+              208070,
+              "74beb12d8aaade1e1500636872656d0a2fde1f5e8e000755aa7575bfce2125d5"
+            ],
+            "p1-43-2": [
+              "1646a99041cb97e0ca7445941f692f508a6f8133687cbb8d6e71f8386ba400ff",
+              "CC-BY-SA-3.0",
+              5584,
+              4723,
+              6360862,
+              "776dabf52e8652090c497ce1bc0aaee1afc3ac72e6ce8d9ddfdbdc703c2aa44e",
+              1920,
+              1624,
+              97232,
+              "31a3165d989f075035ff03f50776962d0fd760c82e4f928f9465b5e31c28dfc0"
+            ],
+            "p1-47-1": [
+              "be4545367269774e911810e1511707450dc357eef5b623cd02820d1a459992da",
+              "CC-BY-SA-4.0",
+              4608,
+              3456,
+              7323636,
+              "02362eaa5897f7ea74f257f47c24cb240dad01f132a3541d25a44c7bf203f4e7",
+              1920,
+              1440,
+              109588,
+              "eb486155d6d403e47bbf29a2ecbe64a0bd1fdd2d8ed6c572561b1661f0989ba6"
+            ],
+            "p1-17-1": [
+              "9d07f8a26901ccfb65036125781b462480c1947a456a88e39905ad7d4f626b2c",
+              "CC-BY-SA-4.0",
+              3968,
+              2976,
+              3066891,
+              "89172bebe7d2698ca88ad484b32a0cb678d9a53147a3f37803ab061881df022d",
+              1920,
+              1440,
+              241220,
+              "7fd750cde417d54dff1a1b88a682cb168de5be6af5629d605ddad34cc92d8f3c"
+            ],
+            "p1-21-1": [
+              "1e71b563839097c69ac855f980d9dc17deb21f3c207949a3857eaf2486713ed7",
+              "CC-BY-SA-4.0",
+              4032,
+              3024,
+              2503207,
+              "0457284bffa53e557db1e55a3e914d774d9c048b1d161ee8baea8c2c952b543d",
+              1920,
+              1440,
+              186944,
+              "a16d57a2483445dc5d0b9f59fd4e409849a2965681b5ec7a225c1d91341eba22"
+            ],
+            "p1-25-1": [
+              "bae06ae2d0bfbf984e5d68fc3b15a7ef2432761da1c711f909aff37489ec5d0a",
+              "CC-BY-SA-2.0",
+              3648,
+              2736,
+              3646379,
+              "78c68471f31c9a99e56aa7826d61919be8c9b989750fa3cc16288463fc31becd",
+              1920,
+              1440,
+              109378,
+              "7ef4d168926676c065a0787fc6c11b722f80e273c62b82558e4c9b63b6784f1c"
+            ],
+            "p1-29-2": [
+              "0981aaa3491321ebca606d00f6cbf74eccd7e7a15c57f8ea4817667f47e73a82",
+              "CC0-1.0",
+              4928,
+              3264,
+              8200948,
+              "f6a73f19ecc02e296cc5021547f21d85720fe6d6788e74f8826a7671d6ed2d22",
+              1920,
+              1272,
+              55712,
+              "0be22f06ae8f65fc17203d65941d1200f587d9aeda219da1209f29dfcf81ac5a"
+            ],
+            "p1-16-1": [
+              "c147044a7883fc4e375fbf21ad27d18df5c4883cca5cc3947a0b48e2288b1ee1",
+              "CC-BY-SA-4.0",
+              3840,
+              2160,
+              1043539,
+              "5ab7fb0c1ca7dbdd1877f360cca506bd1f11fd3c77623b0ceeed0b7823b301e0",
+              1080,
+              1920,
+              91680,
+              "c1ad3f6173809415b00ea4d628fc5db5416f2b456789613d539fa5c3f2c49ffc"
+            ],
+            "p1-24-1": [
+              "148aee88983c09576649c6f638a9b4364047831e33aa378d09833bc7e2fa7409",
+              "CC-BY-SA-3.0",
+              1600,
+              1200,
+              472726,
+              "cb8bd91f11bca830593e92ad5a798c765f87b924684c286b69f85bab0109ee94",
+              1600,
+              1200,
+              115422,
+              "bc2b5e23eddb9a8f29d93b83a9b8fdcf1d0d9fa3b7910029d0fa7204ad9b9b82"
+            ],
+            "p1-44-1": [
+              "03e6fffcfa663c576021552cc7496f2431ffab06b71cd7ca1460966ccb8e21e9",
+              "CC-BY-SA-3.0",
+              4320,
+              3240,
+              3224654,
+              "6a958c06e698dc8b6eff204881113926a20e06e7bbd86af1b6cb928974c22007",
+              1920,
+              1440,
+              179268,
+              "ba61187757cffc938b993c2a817c1ae1c9d38efb4b42d0a64c846cffa5814473"
+            ],
+            "p2-bobolo-1": [
+              "dbe72dffa447a692ca6810190e1ed837d0b1afe20008236548ed9d36c453467c",
+              "CC-BY-SA-4.0",
+              2818,
+              3103,
+              1156552,
+              "9973f1f532031916f124242db12010bbc54e1cc32e0bae2044c440df83ad8cf8",
+              1744,
+              1920,
+              95540,
+              "c61116bd14caddc21365000a861a36598177724ee02110b755aaaf6777134ba1"
+            ],
+            "p2-plantain-2": [
+              "12f8d915819fe41e32ab55ca8f3e6a7362f6faf9bd391579d3dc10a9409e99a0",
+              "CC-BY-SA-4.0",
+              3048,
+              4064,
+              4825463,
+              "b78ab29a1457218bb316e97168384a6d0bfeb1798ac303fc474596214e260095",
+              1440,
+              1920,
+              486004,
+              "a6578e2974b0aa474bf827d3d5d37b314bf22b034e44591d299328dc37237947"
+            ],
+            "p2-sausage-1": [
+              "c027df962bdc0889bc448a49767b86374f891ea29168ba4b06438f327b020a37",
+              "CC-BY-SA-2.0",
+              3888,
+              2592,
+              4462473,
+              "28a8b3d3145c7e4795b6ef4565353c99e7a3818febca6336b15428859f88bc8b",
+              1920,
+              1280,
+              151922,
+              "1cfb87553c1139dcad4c82644a05be22a59360e3b159bb28eec3d0eb47a249ae"
+            ],
+            "p2-soda-2": [
+              "9e477eeccd3baa0081bdb5b8190a82d5fb585cb11b9aa6886b49f06eeb380ae8",
+              "CC0-1.0",
+              4032,
+              3024,
+              1729110,
+              "7ff5fff6160b24b5df4bfeb46842ae77c68e823bb653edcfc3d0dfbc019f9690",
+              1920,
+              1440,
+              85574,
+              "5a740fa4a0ebcc3986f2200de718b066c63f347ff296b4949e04edd4d82015d0"
+            ]
+          }
+          LOCK
+          python3 prepare.py credits.json hd.json cooked
+          ZIPPLE_MENU_HD="$PWD/cooked" python3 prepare.py credits.json hd.json again
+          diff -qr cooked again
+          python3 - <<'PY'
+          from pathlib import Path
+          import json,hashlib
+          rows=json.load(open("cooked/images.json"))
+          files=list(Path("cooked").glob("*.webp"))
+          assert len(files)==len(rows)==72
+          for key,row in rows.items():
+           b=(Path("cooked")/row["file"]).read_bytes()
+           assert hashlib.sha256(b).hexdigest()==row["sha256"]
+           assert b[:4]==b"RIFF" and b[8:12]==b"WEBP"
+           assert max(row["width"],row["height"])>=1280 and min(row["width"],row["height"])>=720
+          print("MATCH",len(files),sum(p.stat().st_size for p in files))
+          files[0].write_bytes(b"damaged test")
+          PY
+          if ZIPPLE_MENU_HD="$PWD/cooked" python3 prepare.py credits.json hd.json damaged >check 2>&1; then exit 1; fi
+          grep -q 'Asset differs' check
+          echo 'REJECTED changed copy'
+          sha256sum hd.json again/images.json
