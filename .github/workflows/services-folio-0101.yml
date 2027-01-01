@@ -97,6 +97,7 @@ jobs:
           internal fun Folio(
               modifier: Modifier,
               rhythm: Rhythm,
+              listTag: String? = null,
               state: LazyListState = rememberLazyListState(),
               content: LazyListScope.() -> Unit
           ) {
@@ -104,6 +105,7 @@ jobs:
               val density = LocalDensity.current
               BoxWithConstraints(modifier.fillMaxSize().imePadding()) {
                   val wide = maxWidth >= 840.dp && maxHeight >= 400.dp && density.fontScale <= 1.35f && scene != null
+                  val short = maxHeight < 400.dp
                   val rail = if (wide) minOf(maxWidth * .34f, 416.dp) else 0.dp
                   val column = if (rhythm == Rhythm.Ledger) 920.dp else 680.dp
                   val gutter = maxOf(if(maxWidth < 340.dp) 14.dp else 20.dp, (maxWidth - rail - column) / 2)
@@ -121,10 +123,10 @@ jobs:
                       CompositionLocalProvider(
                           LocalBleed provides gutter, LocalRhythm provides rhythm,
                           LocalPosition provides state,
-                          LocalScene provides if (wide || maxHeight < 400.dp) null else scene
+                          LocalScene provides if (wide || short) null else scene
                       ) {
                           LazyColumn(
-                              Modifier.weight(1f).fillMaxHeight(), state = state,
+                              Modifier.weight(1f).fillMaxHeight().then(if(listTag!=null) Modifier.testTag(listTag) else Modifier), state = state,
                               contentPadding = PaddingValues(start=gutter,end=gutter,bottom=32.dp),
                               verticalArrangement = Arrangement.spacedBy(gap),content=content
                           )
@@ -315,7 +317,7 @@ jobs:
            }
           }
           EOF
-          echo 'bb54d7d38d555686c51a32dfb00731a5f20c60e7d6ebf6fa2b622e1c4825b925  src/main/java/studio/day/Folio.kt' | sha256sum -c -
+          echo 'd91a97fc47b57dcfcbe272b5e4d71af0782d2b834dfd11abfee2966fc645b552  src/main/java/studio/day/Folio.kt' | sha256sum -c -
           sha256sum src/main/java/studio/day/Folio.kt
           export JAVA_TOOL_OPTIONS="-XX:ActiveProcessorCount=2"
           ./gradle-9.9.4/bin/gradle --max-workers=1 --no-daemon --console=plain assembleRelease testDebugUnitTest || { grep -oh '<failure message=.*' build/test-results/testDebugUnitTest/*.xml | cut -c1-300; exit 1; }
