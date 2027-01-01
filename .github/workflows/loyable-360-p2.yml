@@ -1,4 +1,4 @@
-name: Loyable Android 360 - Room metadata compatibility
+name: Loyable Android 360 - Synthetic two page stack and in-memory Room on emulators
 on:
   push:
     branches: ['qa/loyable-360-p2-dffc0a0a']
@@ -8,9 +8,9 @@ jobs:
   check:
     if: github.repository == 'kenzimayaka-glitch/NAXA-QA-PRIVATE' && github.event.repository.private == false && github.run_attempt == 1 && github.ref == 'refs/heads/qa/loyable-360-p2-dffc0a0a'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 24
     steps:
-      - name: Room metadata compatibility
+      - name: Synthetic two page stack and in-memory Room on emulators
         shell: bash
         run: |
           set -euo pipefail
@@ -153,8 +153,8 @@ jobs:
           @Database(entities=[Fruit::class], version=1, exportSchema=false)
           abstract class FruitDB:RoomDatabase()
           @Composable fun Example(enabled:Boolean){
-              val demo=remember{listOf(Page(Piece.number),Page(12))}
-              NavDisplay(backStack=demo,onBack={},
+              var demo by remember{mutableStateOf(listOf(Page(Piece.number),Page(12)))}
+              NavDisplay(backStack=demo,onBack={demo=demo.take(1)},
                   predictivePopTransformSpec={update->
                       MutableContentTransform {
                           initialContentTransform { scale=1f; alpha=if(enabled)1f-update().progress else 1f }
@@ -162,7 +162,7 @@ jobs:
                       }
                   },entryProvider={k->
                       NavEntry(k,contentKey=k.index){
-                          Text("sample",Modifier.clearAndSetSemantics { text=AnnotatedString("sample") })
+                          Button(onClick={demo=demo.take(1)}){Text("Page "+k.index)}
                       }
                   })
           }
@@ -174,10 +174,49 @@ jobs:
           import androidx.compose.ui.test.junit4.createComposeRule
           class ProbeTest {
            @get:org.junit.Rule val ui=createComposeRule()
-           @Test fun demo(){ ui.setContent{Example(false)}; ui.onNodeWithText("sample").assertExists() }
+           @Test fun demo(){
+            ui.setContent{Example(true)}
+            ui.onNodeWithText("Page 12").performClick()
+            ui.waitForIdle()
+            ui.onNodeWithText("Page 9").assertIsDisplayed()
+            ui.onNodeWithText("Page 12").assertDoesNotExist()
+           }
+           @Test fun generatedDatabase(){
+            val ctx=androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
+            val db=androidx.room.Room.inMemoryDatabaseBuilder(ctx,FruitDB::class.java).build()
+            try {
+              db.openHelper.writableDatabase.query("SELECT COUNT(*) FROM Fruit").use {
+                check(it.moveToFirst() && it.getInt(0)==0)
+              }
+            } finally {db.close()}
+           }
           }
           EOF
-          ./gradle-9.9.4/bin/gradle --no-daemon --max-workers=2 --console=plain :mobile:compileReleaseKotlin :mobile:compileDebugAndroidTestKotlin >log 2>&1 || { tail -95 log; exit 1; }
-          grep -E 'BUILD SUCCESSFUL|:mobile:compile(ReleaseKotlin|DebugAndroidTestKotlin)' log
-          find mobile/build -name 'ProbeKt.class' -o -name 'ProbeTest.class' -o -name 'FruitDB_Impl.class' | sort
-          for target in ProbeKt ProbeTest FruitDB_Impl; do test -n "$(find mobile/build -name "$target.class" -print -quit)"; done
+          ./gradle-9.9.4/bin/gradle --no-daemon --max-workers=2 --console=plain :mobile:assembleDebug :mobile:assembleDebugAndroidTest >log 2>&1 || { tail -70 log; exit 1; }
+          grep 'BUILD SUCCESSFUL' log
+          export ANDROID_USER_HOME="$work/user" ANDROID_EMULATOR_HOME="$work/user" ANDROID_AVD_HOME="$work/user/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          accel=off
+          if [[ -w /dev/kvm && -r /dev/kvm ]];then accel=on;fi
+          for api in 26 35; do
+            img="system-images;android-$api;default;x86_64"
+            sdkmanager "$img" 'emulator' 'platform-tools' >sdk.log 2>&1 || { tail -c 500 sdk.log; exit 1; }
+            echo no | avdmanager create avd --name "neutral$api" --package "$img" --path "$ANDROID_AVD_HOME/neutral$api.avd" >create.log 2>&1 || { tail -c 500 create.log; exit 1; }
+            printf '\nhw.lcd.width=390\nhw.lcd.height=800\nhw.lcd.density=160\n' >>"$ANDROID_AVD_HOME/neutral$api.avd/config.ini"
+            emulator -avd "neutral$api" -no-snapshot -no-window -no-boot-anim -no-audio -accel "$accel" -cores 2 -gpu swiftshader -memory 2048 >emu.log 2>&1 &
+            pid=$!
+            for i in {1..135};do if ! kill -0 "$pid" 2>/dev/null;then tail -c 500 emu.log; exit 1;fi
+              if timeout 3 adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1;then break;fi; sleep 2;done
+            test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+            test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = "$api"
+            echo "API $api"
+            adb shell input keyevent 82
+            adb install -t mobile/build/outputs/apk/debug/*apk
+            adb install -t mobile/build/outputs/apk/androidTest/debug/*apk
+            timeout 300 adb shell am instrument -w demo.neutral.test/androidx.test.runner.AndroidJUnitRunner | tee results
+            grep -F 'OK (2 tests)' results
+            adb emu kill
+            wait "$pid" || true
+            rm -rf "$ANDROID_AVD_HOME/neutral$api.avd"
+          done
