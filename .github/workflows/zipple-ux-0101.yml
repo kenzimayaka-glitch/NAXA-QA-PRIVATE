@@ -1,0 +1,116 @@
+name: ZippLe UI • Graphe Android et Navigation 3
+on:
+  push:
+    branches: ['qa/zipple-ux-0101']
+    paths: ['.github/workflows/zipple-ux-0101.yml']
+permissions: {}
+jobs:
+  ui:
+    if: github.repository == 'kenzimayaka-glitch/NAXA-QA-PRIVATE' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    steps:
+      - name: Isolated native UI verification
+        shell: bash
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          cd "$work"
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          python3 - <<'PY'
+          import urllib.request as u, json,xml.etree.ElementTree as tree
+          try:
+           print("AUDREY_PUBLIC",json.load(u.urlopen("https://api.github.com/repos/audreymendomo23-netizen/FAMILLE-NAXA", timeout=15)).get("visibility"))
+          except Exception as e:print("AUDREY_METADATA_UNAVAILABLE",getattr(e,"code","unknown"))
+          for k in ("com/android/tools/build/gradle","androidx/navigation3/navigation3-ui","androidx/compose/animation/animation","androidx/compose/material3/material3","androidx/room/room-runtime","androidx/work/work-runtime","androidx/fragment/fragment-ktx","androidx/activity/activity-compose"):
+           r=tree.parse(u.urlopen("https://dl.google.com/dl/android/maven2/"+k+"/maven-metadata.xml"))
+           print("INDEX",k,r.findtext('versioning/latest'))
+          PY
+          sdkmanager 'platforms;android-37.2' 'build-tools;37.0.0' >sdk.log 2>&1 || { tail -c 400 sdk.log; exit 1; }
+          test -s "$ANDROID_HOME/platforms/android-37.2/android.jar"
+          curl -fsSL https://services.gradle.org/distributions/gradle-9.9.4-bin.zip -o g.zip
+          curl -fsSL https://services.gradle.org/distributions/gradle-9.9.4-bin.zip.sha256 -o g.sha
+          echo "$(cat g.sha)  g.zip" | sha256sum -c -
+          sha256sum g.zip
+          unzip -q g.zip
+          export PATH="$work/gradle-9.9.4/bin:$PATH"
+          cat > settings.gradle.kts <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = "ZippLe"
+          EOF
+          printf 'android.useAndroidX=true\norg.gradle.jvmargs=-Xmx3800m\nkotlin.compiler.execution.strategy=in-process\n' >gradle.properties
+          cat >build.gradle.kts <<'ENDGRADLE'
+          plugins {
+              id("com.android.application") version "9.7.0-alpha03"
+              id("org.jetbrains.kotlin.plugin.compose") version "2.5.20-Beta1"
+              id("org.jetbrains.kotlin.plugin.serialization") version "2.5.20-Beta1"
+              id("com.google.devtools.ksp") version "2.3.16"
+          }
+          android {
+              namespace = "cm.naxa.zipple"
+              compileSdk { version = release(37) { minorApiLevel = 2 } }
+              defaultConfig {
+                  applicationId = "cm.naxa.zipple"
+                  minSdk = 26
+                  targetSdk = 35
+                  versionCode = 13
+                  versionName = "1.0.7"
+                  testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+              }
+              buildFeatures { compose = true; buildConfig = true }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+          }
+          dependencies {
+              implementation(platform("androidx.compose:compose-bom-alpha:2026.12.00"))
+              listOf("ui:ui","foundation:foundation","animation:animation","animation:animation-core","animation:animation-graphics","runtime:runtime-saveable").forEach {
+                  implementation("androidx.compose.$it:1.14.0-alpha03")
+              }
+              implementation("androidx.navigation3:navigation3-runtime:1.3.0-alpha07")
+              implementation("androidx.navigation3:navigation3-ui:1.3.0-alpha07")
+              implementation("androidx.compose.material3:material3:1.6.0-alpha03")
+              implementation("androidx.compose.material3.adaptive:adaptive:1.4.0-alpha03")
+              implementation("androidx.activity:activity-compose:1.14.0-alpha03")
+              implementation("androidx.lifecycle:lifecycle-runtime-compose:2.12.0-rc01")
+              implementation("androidx.savedstate:savedstate:1.6.0-rc01")
+              implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+              implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
+              implementation("androidx.room:room-runtime:2.8.5")
+              ksp("androidx.room:room-compiler:2.8.5")
+              implementation("androidx.work:work-runtime-ktx:2.12.0")
+              implementation("androidx.fragment:fragment-ktx:1.8.5")
+              implementation("com.google.zxing:core:3.5.3")
+              implementation("com.google.mlkit:text-recognition:16.0.1")
+              implementation("com.google.android.gms:play-services-auth:22.0.0")
+              implementation("com.google.firebase:firebase-messaging:24.1.2")
+          }
+          tasks.register("resolvedUi") {
+              val dep = configurations.named("releaseRuntimeClasspath").map { it.incoming.resolutionResult.allComponents.map { c -> c.id.displayName } }
+              doLast { dep.get().sorted().filter { it.startsWith("androidx.") || it.startsWith("org.jetbrains.kotlin") }.forEach { println("UI_MODULE " + it) } }
+          }
+          ENDGRADLE
+          mkdir -p src/main/java
+          echo '<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application android:label="UI" android:allowBackup="false"/></manifest>' > src/main/AndroidManifest.xml
+          cat >src/main/java/Station.kt <<'KT'
+          package sample
+          import androidx.compose.runtime.Composable
+          import androidx.navigation3.ui.NavDisplay
+          import androidx.navigation3.runtime.*
+          import kotlinx.serialization.Serializable
+          @Serializable enum class Place : NavKey { Room, Menu }
+          @Composable fun Station() {
+              val path = rememberNavBackStack(Place.Room)
+              NavDisplay(backStack = path, onBack={ if(path.size>1) path.removeAt(path.lastIndex) },
+                  entryProvider=entryProvider { entry<Place>{ androidx.compose.material3.Text(it.name) } })
+          }
+          
+          KT
+          gradle --no-daemon --max-workers=2 --console=plain resolvedUi assembleRelease > log 2>&1 || { grep -E '(^e:|^> |^\* What went|^Execution failed|^Plugin |^  Line|^Caused by:|requires |Could not |^Script |incompatible|error:)' log | grep -v '^> Task' | head -30 | cut -c1-240;exit 1; }
+          grep -E 'UI_MODULE|BUILD SUCCESSFUL' log
+          sha256sum build/outputs/apk/release/*apk
+          
