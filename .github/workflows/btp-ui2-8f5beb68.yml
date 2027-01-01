@@ -75,7 +75,7 @@ jobs:
           mkdir -p app/src/androidTest/java
           echo 'package cm.naxa.btp
           internal fun calm028()=false' > app/src/main/java/TestBoundary.kt
-          echo BTP_SURFACE 75dd8dd61ddf005e02eb0a1e59723c8278dc31c4
+          echo BTP_SURFACE e0fed770064b49cdfd3ac3da730a09c19d7e8bda
           cat > app/src/main/java/SiteNavigation.kt <<'END'
           package cm.naxa.btp
           
@@ -433,6 +433,124 @@ jobs:
           
           test "$(git hash-object app/src/main/java/SiteReadings.kt)" = "3ecc1d65ebceb05364eff2ed106c82953e9869b6"
           echo BTP_BLOB SiteReadings 3ecc1d65ebceb05364eff2ed106c82953e9869b6
+          cat > app/src/main/java/RecordDetails.kt <<'END'
+          package cm.naxa.btp
+          
+          import androidx.compose.foundation.*
+          import androidx.compose.foundation.gestures.rememberTransformableState
+          import androidx.compose.foundation.gestures.transformable
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.foundation.text.KeyboardActions
+          import androidx.compose.foundation.text.KeyboardOptions
+          import androidx.compose.material3.*
+          import androidx.compose.runtime.*
+          import androidx.compose.ui.*
+          import androidx.compose.ui.draw.clipToBounds
+          import androidx.compose.ui.focus.FocusDirection
+          import androidx.compose.ui.geometry.Offset
+          import androidx.compose.ui.graphics.ImageBitmap
+          import androidx.compose.ui.graphics.graphicsLayer
+          import androidx.compose.ui.layout.onSizeChanged
+          import androidx.compose.ui.platform.*
+          import androidx.compose.ui.semantics.*
+          import androidx.compose.ui.text.input.ImeAction
+          import androidx.compose.ui.unit.*
+          import kotlin.math.roundToInt
+          
+          @Composable internal fun RecordInputs(
+              names:List<String>,values:List<String>,hints:List<String>,enabled:Boolean,
+              en:Boolean,ar:Boolean,edit:(Int,String)->Unit
+          ){
+              val words=remember(en,ar){ReadingWords(en,ar)}
+              val count=values.count{it.isNotBlank()}
+              val focus=LocalFocusManager.current
+              val quiet=calm028()
+              Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(12.dp)){
+                  if(names.isNotEmpty()){
+                      val caption=words.say("Champs renseignés","Fields completed","الحقول المعبأة")
+                      Text(caption+" · "+words.n(count)+" / "+words.n(names.size),
+                          Modifier.testTag("fieldCount").semantics{heading()},style=MaterialTheme.typography.titleMedium)
+                      val ratio=count.toFloat()/names.size
+                      val visible by androidx.compose.animation.core.animateFloatAsState(
+                          ratio,if(quiet)androidx.compose.animation.core.snap() else androidx.compose.animation.core.tween(240),label="filled inputs")
+                      Box(Modifier.fillMaxWidth().height(4.dp).background(MaterialTheme.colorScheme.surfaceVariant).clearAndSetSemantics{}){
+                          Box(Modifier.fillMaxHeight().fillMaxWidth(visible.coerceIn(0f,1f)).background(MaterialTheme.colorScheme.primary))
+                      }
+                  }
+                  names.forEachIndexed{i,name->
+                      val last=i==names.lastIndex
+                      Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                          Text(name,Modifier.semantics{hideFromAccessibility()},style=MaterialTheme.typography.labelLarge)
+                          OutlinedTextField(value=values[i],onValueChange={edit(i,it)},enabled=enabled,singleLine=true,
+                              shape=MaterialTheme.shapes.small,
+                              placeholder={Text(hints[i])},
+                              keyboardOptions=KeyboardOptions(imeAction=if(last)ImeAction.Done else ImeAction.Next),
+                              keyboardActions=KeyboardActions(onNext={focus.moveFocus(FocusDirection.Next)},onDone={focus.clearFocus()}),
+                              modifier=Modifier.fillMaxWidth().heightIn(min=52.dp).testTag("caseValue"+i)
+                                  .semantics{contentDescription=name})
+                      }
+                  }
+              }
+          }
+          
+          // Operates exclusively on an already rendered page. No file, account or network access.
+          @Composable internal fun PlanViewport(page:ImageBitmap,label:String,en:Boolean,ar:Boolean)=key(page){
+              val words=remember(en,ar){ReadingWords(en,ar)}
+              var zoom by remember{mutableFloatStateOf(1f)}
+              var offset by remember{mutableStateOf(Offset.Zero)}
+              var viewport by remember{mutableStateOf(IntSize.Zero)}
+              fun move(next:Float,pan:Offset){
+                  val scale=next.coerceIn(1f,4f)
+                  val p=offset*(scale/zoom)+pan
+                  val fit=minOf(viewport.width.toFloat()/page.width,viewport.height.toFloat()/page.height)
+                  val dx=((page.width*fit*scale-viewport.width)*.5f).coerceAtLeast(0f)
+                  val dy=((page.height*fit*scale-viewport.height)*.5f).coerceAtLeast(0f)
+                  offset=if(scale==1f)Offset.Zero else Offset(p.x.coerceIn(-dx,dx),p.y.coerceIn(-dy,dy))
+                  zoom=scale
+              }
+              val gestures=rememberTransformableState { scale,delta,_->move(zoom*scale,delta) }
+              val percent=words.n((zoom*100).roundToInt())+" %"
+              val more=words.say("Agrandir","Zoom in","تكبير")
+              val less=words.say("Réduire","Zoom out","تصغير")
+              val fit=words.say("Page entière","Fit page","الصفحة كاملة")
+              Column(Modifier.fillMaxWidth()){
+                  BoxWithConstraints(Modifier.fillMaxWidth()){
+                  val displayHeight=(maxWidth*(page.height.toFloat()/page.width)).coerceIn(64.dp,480.dp)
+                  Box(Modifier.fillMaxWidth().height(displayHeight)
+                      .clipToBounds().onSizeChanged{viewport=it;move(zoom,Offset.Zero)}
+                      .testTag("planViewport").transformable(state=gestures,canPan={zoom>1f})
+                      .semantics{
+                          contentDescription=label
+                          stateDescription=percent
+                          if(zoom>1f)customActions=listOf(
+                              CustomAccessibilityAction(words.say("Voir à gauche","View left","عرض اليسار")){move(zoom,Offset(viewport.width*.4f,0f));true},
+                              CustomAccessibilityAction(words.say("Voir à droite","View right","عرض اليمين")){move(zoom,Offset(-viewport.width*.4f,0f));true},
+                              CustomAccessibilityAction(words.say("Voir en haut","View top","عرض الأعلى")){move(zoom,Offset(0f,viewport.height*.4f));true},
+                              CustomAccessibilityAction(words.say("Voir en bas","View bottom","عرض الأسفل")){move(zoom,Offset(0f,-viewport.height*.4f));true}
+                          )
+                      }){
+                      Image(page,null,Modifier.matchParentSize().graphicsLayer{
+                          scaleX=zoom;scaleY=zoom;translationX=offset.x;translationY=offset.y
+                      })
+                  }
+                  }
+                  Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
+                      horizontalArrangement=Arrangement.SpaceBetween){
+                      IconButton({move(zoom/1.5f,Offset.Zero)},Modifier.size(52.dp).testTag("planLess").semantics{contentDescription=less},enabled=zoom>1f){
+                          Text("−",Modifier.clearAndSetSemantics{},style=MaterialTheme.typography.titleLarge)
+                      }
+                      TextButton({move(1f,Offset.Zero)},Modifier.weight(1f).heightIn(min=52.dp).testTag("planFit"),enabled=zoom>1f){
+                          Text(fit+" · "+percent)
+                      }
+                      IconButton({move(zoom*1.5f,Offset.Zero)},Modifier.size(52.dp).testTag("planMore").semantics{contentDescription=more},enabled=zoom<4f){
+                          Text("+",Modifier.clearAndSetSemantics{},style=MaterialTheme.typography.titleLarge)
+                      }
+                  }
+              }
+          }
+          END
+          test "$(git hash-object app/src/main/java/RecordDetails.kt)" = "d90a8d8c97d3c425aeed5bd3136f0e946de43167"
+          echo BTP_BLOB RecordDetails d90a8d8c97d3c425aeed5bd3136f0e946de43167
           cat > app/src/androidTest/java/GuestSurfaceTest.kt <<'END'
           package cm.naxa.btp
           import androidx.compose.runtime.*
@@ -452,68 +570,65 @@ jobs:
           
           class GuestSurfaceTest {
            @get:Rule val ui=createComposeRule()
-           @Test fun compactField() {
-             var selected by mutableIntStateOf(0)
-             var ar by mutableStateOf(false)
-             ui.setContent {
-               CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density,2f),
-                  LocalLayoutDirection provides if(ar)LayoutDirection.Rtl else LayoutDirection.Ltr){
-                 MaterialTheme(colorScheme=siteColors(ar)){
-                  Box(Modifier.width(300.dp)) {
-                   SiteNavigation(if(ar)listOf("الرئيسية","المواقع","الميدان","الموارد","حسابي") else listOf("Accueil","Chantiers","Terrain","Ressources","Espace"),selected){selected=it}
-                  }
-                 }
-               }
-             }
-             for(reverse in listOf(false,true)){
-              ui.runOnIdle{ar=reverse}
-              val all=(0..4).map{ui.onNodeWithTag("siteTab-"+it).assertIsDisplayed().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)}
-              val nodes=all.map{it.fetchSemanticsNode()}
-              val positions=nodes.map{it.boundsInRoot.center}
-              assertTrue(positions.all{it.y==positions[0].y})
-              assertTrue(kotlin.math.abs(positions[2].x-(positions[0].x+positions[4].x)/2f)<2f)
-              assertEquals(reverse,positions[0].x>positions[4].x)
-              nodes.forEach{assertEquals(Role.Tab,it.config[SemanticsProperties.Role]);assertTrue(it.config[SemanticsProperties.Text].first().text.isNotBlank())}
-              all[2].performTouchInput{click()}.assertIsSelected()
-              all[3].performSemanticsAction(SemanticsActions.OnClick).assertIsSelected()
-              all[2].assertIsNotSelected()
-             }
-           }
-           @Test fun calendar(){
-             val day=LocalDate.of(2027,1,1)
-             val row=WorkWindow("A",day,day,3L,12L,"m")
-             var windows by mutableStateOf(listOf(row,row.copy(ref="B",amount=null),row.copy(ref="C",amount=0L)))
-             ui.setContent{MaterialTheme(colorScheme=siteColors(false)){
-              Column(Modifier.verticalScroll(rememberScrollState())){ SiteReadings(Readings(schedule=windows),ReadingWords(true,false)) }
-             }}
-             ui.onNodeWithTag("workMode-0").assertIsSelected()
-             ui.onNodeWithTag("workMode-1").performTouchInput{click()}.assertIsSelected()
-             ui.onNodeWithTag("workAxis").assertTextEquals("Measured vs planned quantity")
-             ui.onNodeWithTag("measured-A",true).assertRangeInfoEquals(ProgressBarRangeInfo(.25f,0f..1f))
-             ui.onNodeWithTag("measured-B",true).assertDoesNotExist()
-             ui.onNodeWithTag("measured-C",true).assertRangeInfoEquals(ProgressBarRangeInfo(0f,0f..1f))
-             ui.onNodeWithTag("workMode-0").performSemanticsAction(SemanticsActions.OnClick)
-             ui.onNodeWithTag("measured-A",true).assertDoesNotExist()
-             ui.runOnIdle{windows=listOf(row.copy(amount=null))}
-             ui.onNodeWithTag("workMode-1").assertDoesNotExist()
-             ui.onNodeWithText("No reading yet").assertExists()
-           }
-           @Test fun swappedSite(){
-             val day=LocalDate.of(2027,5,1)
-             var id by mutableStateOf("First")
+           @Test fun recordFocus(){
+             var inputs by mutableStateOf(listOf("",""))
+             var enabled by mutableStateOf(true)
              ui.setContent{
-              CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density,2f),LocalLayoutDirection provides LayoutDirection.Rtl){
-                MaterialTheme(colorScheme=siteColors(true)){
-                 Column(Modifier.verticalScroll(rememberScrollState())){ SiteReadings(Readings(schedule=listOf(WorkWindow(id,day,day,1L,5L,"m"))),ReadingWords(false,true)) }
+              MaterialTheme {
+               Column(Modifier.verticalScroll(rememberScrollState())){
+                RecordInputs(listOf("Référence du lot","Unité de mesure"),inputs,listOf("A","m"),enabled,false,false){i,v->
+                 inputs=inputs.toMutableList().apply{set(i,v)}
                 }
+               }
               }
              }
-             ui.onNodeWithTag("workMode-1").performScrollTo().performClick()
-             ui.onNodeWithTag("workAxis").assertTextEquals("الكمية المقاسة من الكمية المخططة")
-             ui.runOnIdle{id="Second"}
-             ui.onNodeWithTag("workMode-0").assertIsSelected()
-             ui.onNodeWithTag("workWindow-First").assertDoesNotExist()
-             ui.onNodeWithTag("workWindow-Second").assertExists()
+             val first=ui.onNodeWithTag("caseValue0")
+             val last=ui.onNodeWithTag("caseValue1")
+             first.assertContentDescriptionEquals("Référence du lot").performClick().performTextInput("Lot B")
+             first.performImeAction()
+             last.assertIsFocused().performTextInput("kg").performImeAction()
+             ui.onNodeWithTag("fieldCount").assertTextContains("2 / 2",substring=true)
+             ui.runOnIdle{enabled=false}
+             first.assertIsNotEnabled()
+             last.assertIsNotEnabled()
+             ui.runOnIdle{assertEquals(listOf("Lot B","kg"),inputs)}
+           }
+           @Test fun planControls(){
+             val paper=androidx.compose.ui.graphics.ImageBitmap(320,240)
+             var page by mutableStateOf(paper)
+             ui.setContent {
+              MaterialTheme{Column(Modifier.verticalScroll(rememberScrollState())){PlanViewport(page,"TEST",false,false)}}
+             }
+             val viewport=ui.onNodeWithTag("planViewport")
+             viewport.assertContentDescriptionEquals("TEST")
+             ui.onNodeWithTag("planLess").assertIsNotEnabled()
+             val more=ui.onNodeWithTag("planMore")
+             more.performScrollTo().performTouchInput{click()}
+             viewport.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription,"150 %"))
+             ui.runOnIdle{}
+             val actions=viewport.fetchSemanticsNode().config[SemanticsProperties.CustomActions]
+             assertEquals(4,actions.size)
+             ui.runOnIdle{actions.forEach{assertTrue(it.action())}}
+             repeat(3){more.performClick()}
+             more.assertIsNotEnabled()
+             viewport.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription,"400 %"))
+             ui.onNodeWithTag("planFit").performClick()
+             ui.onNodeWithTag("planLess").assertIsNotEnabled()
+             more.performClick()
+             ui.runOnIdle{page=androidx.compose.ui.graphics.ImageBitmap(240,320)}
+             viewport.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription,"100 %"))
+           }
+           @Test fun textRtl(){
+             ui.setContent {
+              CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density,2f),LocalLayoutDirection provides LayoutDirection.Rtl){
+               MaterialTheme(colorScheme=siteColors(true)){
+                Column(Modifier.verticalScroll(rememberScrollState())){
+                 RecordInputs(listOf("المواد المستخدمة في الموقع"),listOf(""),listOf("م"),true,false,true){_,_->}
+                }
+               }
+              }
+             }
+             ui.onNodeWithTag("caseValue0").performScrollTo().assertContentDescriptionEquals("المواد المستخدمة في الموقع").assertHeightIsAtLeast(48.dp)
            }
           }
           END
@@ -524,7 +639,8 @@ jobs:
           exit 13; }
           echo BTP_DEBUG "$(sha256sum app/build/outputs/apk/debug/app-debug.apk|cut -c1-64)"
           test -e /dev/kvm
-          sudo chmod 666 /dev/kvm
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
           for api in 26 35; do
            echo BTP_PHASE emulator "$api"
            img="system-images;android-$api;default;x86_64"
@@ -542,6 +658,7 @@ jobs:
            timeout 150 adb shell am instrument -w -r -e btpDisposableGuest yes -e class cm.naxa.btp.GuestSurfaceTest cm.naxa.btp.surfacecheck.test/androidx.test.runner.AndroidJUnitRunner > "$t/result"
            grep -E '^(OK |INSTRUMENTATION_STATUS_CODE:|Tests run:|INSTRUMENTATION_CODE:)' "$t/result"|sed 's/^/BTP_RESULT /'
            if ! grep -q '^OK (3 tests)' "$t/result" || ! grep -q '^INSTRUMENTATION_STATUS_CODE: 0' "$t/result";then
+           grep -E '^(INSTRUMENTATION_STATUS: (test|stack)=|INSTRUMENTATION_RESULT: shortMsg=)' "$t/result" |cut -c1-180 |sed 's/^/BTP_INFO /' || true
            grep -Eo 'GuestSurfaceTest#[a-zA-Z]+|[[:alnum:].]+(Error|Exception)|[[:alnum:]]+\.kt:[0-9]+' "$t/result"|head -18|sed 's/^/BTP_FAIL /' || true
            adb logcat -d -b crash |grep -Eo '[[:alnum:].]+(Error|Exception)|[[:alnum:]]+\.kt:[0-9]+'|head -10|sed 's/^/BTP_CRASH /' || true
            exit 14
