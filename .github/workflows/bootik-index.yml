@@ -1,4 +1,4 @@
-name: BootiK Android SDK availability
+name: BootiK Android isolated preview compatibility
 on:
   push:
     branches: ['qa/bootik-toolchain-20270101']
@@ -7,44 +7,89 @@ permissions: {}
 jobs:
   metadata:
     runs-on: ubuntu-24.04
-    timeout-minutes: 6
+    timeout-minutes: 16
     if: github.repository == 'kenzimayaka-glitch/NAXA-QA-PRIVATE' && github.event.repository.private == false && github.actor == 'kenzimayaka-glitch'
     steps:
-      - name: Read official public dependency indexes
+      - name: Prepare public Android SDK and Gradle
         run: |
-          python3 - <<'PY'
-          import urllib.request as http,xml.etree.ElementTree as ET,hashlib,json
-          def read(url):
-              with http.urlopen(url,timeout=20) as r: return r.read()
-          missing=[]
-          google='https://dl.google.com/dl/android/maven2/'
-          for pkg,ver in [
-              ('androidx/navigation3/navigation3-runtime','1.3.0-alpha07'),
-              ('androidx/navigation3/navigation3-ui','1.3.0-alpha07'),
-              ('androidx/compose/animation/animation','1.14.0-alpha03'),
-              ('androidx/compose/compose-bom-alpha','2026.12.00'),
-              ('androidx/compose/material3/material3','1.6.0-alpha03'),
-              ('androidx/activity/activity-compose','1.14.0-alpha03'),
-              ('androidx/room/room-runtime','2.8.5'),
-              ('com/android/tools/build/gradle','9.7.0-alpha02'),
-              ('org/jetbrains/kotlin/kotlin-gradle-plugin','2.5.20-Beta1')]:
-              try:
-                  data=read((google if not pkg.startswith('org/') else 'https://repo.maven.apache.org/maven2/')+pkg+'/maven-metadata.xml')
-                  vs=[v.text for v in ET.fromstring(data).findall('./versioning/versions/version')]
-                  print('INDEX',pkg,ver,'found',ver in vs,'last',vs[-4:],hashlib.sha256(data).hexdigest())
-                  if ver not in vs: missing.append(pkg)
-              except Exception as e:
-                  print('UNAVAILABLE',pkg,type(e).__name__)
-                  missing.append(pkg)
-          gradle=json.loads(read('https://services.gradle.org/versions/current'))['version']
-          print('GRADLE',gradle)
-          if gradle!='9.9.4':missing.append('gradle')
-          print('GAPS',len(missing))
-          if missing: exit(1)
-          PY
-      - name: SDK 37.2 listing
-        if: always()
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install --channel=3 'platforms;android-37.2' 'build-tools;37.0.0' >/tmp/sdk.txt 2>&1 || { tail -c 500 /tmp/sdk.txt; exit 1; }
+          url=https://services.gradle.org/distributions/gradle-9.9.4-bin.zip
+          curl --retry 2 -fsSL "$url" -o /tmp/dist.zip
+          echo "$(curl -fsSL "$url.sha256")  /tmp/dist.zip" | sha256sum --check
+          unzip -q /tmp/dist.zip -d /tmp
+      - name: Build synthetic Release only
         run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --list --channel=3 > /tmp/android.txt
-          grep -oE 'platforms;android-[0-9]+([.][0-9]+)?' /tmp/android.txt | sort -Vu | tail -6
-          grep -qF 'platforms;android-37.2' /tmp/android.txt
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          mkdir -p app/src/main/kotlin
+          echo '<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application/></manifest>' >app/src/main/AndroidManifest.xml
+          echo 'android.useAndroidX=true' >gradle.properties
+          echo 'org.gradle.jvmargs=-Xmx3g' >>gradle.properties
+          cat > settings.gradle.kts <<'END'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories {google();mavenCentral()} }
+          rootProject.name="Preview"
+          include(":app")
+          END
+          cat > build.gradle.kts <<'END'
+          plugins {
+              id("com.android.application") version "9.7.0-alpha03" apply false
+              id("com.android.legacy-kapt") version "9.7.0-alpha03" apply false
+              id("org.jetbrains.kotlin.plugin.compose") version "2.5.20-Beta1" apply false
+              id("org.jetbrains.kotlin.plugin.serialization") version "2.5.20-Beta1" apply false
+          }
+          END
+          cat > app/build.gradle.kts <<'END'
+          plugins {
+              id("com.android.application")
+              id("com.android.legacy-kapt")
+              id("org.jetbrains.kotlin.plugin.compose")
+              id("org.jetbrains.kotlin.plugin.serialization")
+          }
+          android {
+              namespace="example.probe"
+              compileSdk { version=release(37) { minorApiLevel=2 } }
+              defaultConfig { minSdk=26; targetSdk=35 }
+              compileOptions { sourceCompatibility=JavaVersion.VERSION_17; targetCompatibility=JavaVersion.VERSION_17 }
+              buildFeatures { compose=true }
+          }
+          dependencies {
+              implementation(platform("androidx.compose:compose-bom-alpha:2026.12.01"))
+              implementation("androidx.navigation3:navigation3-runtime:1.3.0-alpha07")
+              implementation("androidx.navigation3:navigation3-ui:1.3.0-alpha07")
+              implementation("androidx.activity:activity-compose:1.14.0-alpha03")
+              implementation("androidx.compose.ui:ui:1.14.0-alpha03")
+              implementation("androidx.compose.foundation:foundation:1.14.0-alpha03")
+              implementation("androidx.compose.animation:animation:1.14.0-alpha03")
+              implementation("androidx.compose.material3:material3:1.6.0-alpha03")
+              implementation("androidx.compose.ui:ui-tooling-preview:1.14.0-alpha03")
+              implementation("org.jetbrains.kotlinx:kotlinx-serialization-core:1.13.0")
+              implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+              implementation("androidx.work:work-runtime-ktx:2.12.0")
+              implementation("androidx.room:room-runtime:2.8.5")
+              implementation("androidx.room:room-ktx:2.8.5")
+              kapt("androidx.room:room-compiler:2.8.5")
+          }
+          tasks.register("versions") {
+              doLast {
+                  configurations.getByName("releaseRuntimeClasspath").resolvedConfiguration.resolvedArtifacts.sortedBy { it.name }.forEach {
+                      if(it.moduleVersion.id.group.startsWith("androidx") || it.moduleVersion.id.group.startsWith("org.jetbrains")) println("LOCK "+it.moduleVersion.id)
+                  }
+              }
+          }
+          END
+          cat > app/src/main/kotlin/Demo.kt <<'END'
+          package example.probe
+          import androidx.navigation3.runtime.*
+          import androidx.navigation3.ui.NavDisplay
+          import androidx.compose.runtime.Composable
+          import androidx.compose.material3.Text
+          import kotlinx.serialization.Serializable
+          @Serializable data class Page(val key:String):NavKey
+          @Composable fun Demo(){
+           val entries=rememberNavBackStack(Page("test"))
+           NavDisplay(backStack=entries,onBack={if(entries.size>1)entries.removeAt(entries.lastIndex)},entryProvider=entryProvider{entry<Page>{Text(it.key)}})
+          }
+          END
+          /tmp/gradle-9.9.4/bin/gradle --no-daemon --max-workers=2 :app:versions :app:assembleRelease > /tmp/gradle.log 2>&1 || { tail -65 /tmp/gradle.log | cut -c1-220; exit 1; }
+          grep '^LOCK ' /tmp/gradle.log
+          sha256sum app/build/outputs/apk/release/*apk
