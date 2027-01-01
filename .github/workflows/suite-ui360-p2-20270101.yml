@@ -408,63 +408,6 @@ jobs:
           }
           EOF
           test "$(git hash-object src/main/java/SuiteWeek.kt)" = "e1905c749b44b5b790168f3225d7b3349fa42874"
-          cat > src/main/java/SuiteReportControls.kt <<'EOF'
-          package cm.naxa.naxahotel
-          
-          import androidx.compose.foundation.layout.*
-          import androidx.compose.foundation.selection.selectable
-          import androidx.compose.foundation.selection.selectableGroup
-          import androidx.compose.material3.*
-          import androidx.compose.runtime.Composable
-          import androidx.compose.ui.Alignment
-          import androidx.compose.ui.Modifier
-          import androidx.compose.ui.platform.LocalDensity
-          import androidx.compose.ui.platform.testTag
-          import androidx.compose.ui.semantics.*
-          import androidx.compose.ui.unit.dp
-          
-          /** A single choice, with space for all labels even when text is enlarged. */
-          @Composable
-          internal fun PeriodStrip(range:Int, monthly:Boolean, choose:(Int)->Unit) {
-              val labels=listOf(1 to t("1 jour","1 day","يوم واحد"),7 to t("7 jours","7 days","٧ أيام"),
-                  30 to t("30 jours","30 days","٣٠ يومًا"))
-              @Composable fun item(days:Int,label:String,modifier:Modifier){
-                  val selected=!monthly && days==range
-                  Row(modifier.heightIn(min=52.dp).testTag("period-$days")
-                      .selectable(selected,role=Role.RadioButton){choose(days)}
-                      .padding(horizontal=6.dp,vertical=4.dp),
-                      verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                      RadioButton(selected,onClick=null,modifier=Modifier.clearAndSetSemantics{})
-                      Text(label,style=MaterialTheme.typography.bodyLarge)
-                  }
-              }
-              BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup()){
-                  if(maxWidth.value/LocalDensity.current.fontScale<414f){
-                      Column(Modifier.fillMaxWidth()){
-                          labels.forEach{(n,label)->item(n,label,Modifier.fillMaxWidth())}
-                      }
-                  }else{
-                      Row(Modifier.fillMaxWidth()){
-                          labels.forEach{(n,label)->item(n,label,Modifier.weight(1f))}
-                      }
-                  }
-              }
-          }
-          
-          /** Separate coverage from the measured duration. The caller owns the value. */
-          @Composable
-          internal fun DurationReading(coverage:String,value:String,tag:String) {
-              Column(Modifier.fillMaxWidth(),
-                  verticalArrangement=Arrangement.spacedBy(4.dp)){
-                  Text(t("Durée moyenne","Average duration","متوسط المدة"),
-                      style=MaterialTheme.typography.titleMedium,modifier=Modifier.semantics{heading()})
-                  Text(value,style=MaterialTheme.typography.headlineSmall,modifier=Modifier.testTag(tag))
-                  Text(t("Interventions chronométrées","Timed assignments","مهام مُقاسة المدة")+" · "+coverage,
-                      style=MaterialTheme.typography.bodyMedium)
-              }
-          }
-          EOF
-          test "$(git hash-object src/main/java/SuiteReportControls.kt)" = "4a394ab962b1b359532eb659c4d7bd44790835c0"
           cat > src/main/java/Synthetic.kt <<'EOF'
           package cm.naxa.naxahotel
           internal enum class SuiteArea(val title:String){A("One"),B("Two"),C("Three"),D("Four")}
@@ -499,61 +442,79 @@ jobs:
               fun node(id:String)=ui.onNodeWithTag(id)
               fun click(id:String){node(id).performScrollTo().assertIsDisplayed().performClick();ui.waitForIdle()}
           
-              @Test fun periodsAndDurationsAreReadable(){
-                  var config by mutableIntStateOf(0)
-                  val old=suiteLanguage
-                  try {
-                      ui.setContent{
-                          val i=config
-                          val lang=languages[i%3]
-                          val scale=listOf(1f,1.5f,2f)[i/6]
-                          CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density,scale),
-                              LocalLayoutDirection provides if(lang=="ar")LayoutDirection.Rtl else LayoutDirection.Ltr){
-                              MaterialTheme(colorScheme=if(i%6<3) lightColorScheme() else darkColorScheme(), typography=hotelType()){
-                                  Surface(Modifier.fillMaxSize()){
-                                      Column(Modifier.safeDrawingPadding().width(252.dp).verticalScroll(rememberScrollState())){
-                                          var choice by remember(i){mutableIntStateOf(-1)}
-                                          PeriodStrip(choice,choice==-1){choice=it}
-                                          DurationReading("2 / 3","3:25","mean")
+              @Test fun physicalSwipesKeepHeaders(){
+                  var rtl by mutableStateOf(false)
+                  ui.setContent{
+                      key(rtl){
+                          CompositionLocalProvider(LocalLayoutDirection provides if(rtl)LayoutDirection.Rtl else LayoutDirection.Ltr){
+                              MaterialTheme {
+                                  Column(Modifier.fillMaxSize().safeDrawingPadding()){
+                                      Box(Modifier.width(304.dp)){
+                                          SuiteWeek(List(18){"R$it"},List(7){"D$it"},"Room","Prev","Next"){r,d,m->
+                                              Box(m.testTag("slot-$r-$d")){ Text("$r / $d") }
+                                          }
                                       }
                                   }
                               }
                           }
                       }
-                      for(i in 0..17){
-                          ui.runOnIdle{suiteLanguage=languages[i%3];config=i}
-                          val values=listOf(1,7,30)
-                          val labels=listOf(listOf("1 jour","7 jours","30 jours"),listOf("1 day","7 days","30 days"),listOf("يوم واحد","٧ أيام","٣٠ يومًا"))[i%3]
-                          for((k,v) in values.withIndex()){
-                              val key="period-$v"
-                              node(key).assertIsNotSelected().assertHeightIsAtLeast(48.dp).assertTextContains(labels[k])
-                              click(key)
-                              node(key).assertIsSelected()
-                              for(other in values.filter{it!=v})node("period-$other").assertIsNotSelected()
-                          }
-                          val bounds=values.map{node("period-$it").fetchSemanticsNode()}
-                          assertTrue(bounds.zipWithNext().all{(a,b)->a.positionInRoot.y+a.size.height<=b.positionInRoot.y+1f})
-                          node("mean").performScrollTo().assertIsDisplayed().assertTextEquals("3:25")
-                          ui.onNodeWithText(listOf("Durée moyenne","Average duration","متوسط المدة")[i%3]).assertExists()
-                          ui.onNodeWithText(listOf("Interventions chronométrées","Timed assignments","مهام مُقاسة المدة")[i%3]+" · 2 / 3").performScrollTo().assertIsDisplayed()
-                      }
-                  }finally{suiteLanguage=old}
+                  }
+                  fun pos(id:String)=node(id).fetchSemanticsNode().positionInRoot
+                  fun centerX(id:String)=pos(id).x+node(id).fetchSemanticsNode().size.width/2f
+                  for(reverse in listOf(false,true)){
+                      ui.runOnIdle{rtl=reverse}
+                      val left=pos("week-room-0")
+                      val top=pos("week-date-0")
+                      val initial=pos("slot-0-0")
+                      node("week-nights").performTouchInput{if(reverse)swipeRight() else swipeLeft()}
+                      ui.waitForIdle()
+                      val after=pos("slot-0-0")
+                      assertTrue((if(reverse)1 else -1)*(after.x-initial.x)>40f)
+                      assertEquals(left.x,pos("week-room-0").x,1f)
+                      for(i in 0..6)assertEquals(centerX("week-date-$i"),centerX("slot-0-$i"),1f)
+                      node("week-rooms").performTouchInput{swipeUp()}
+                      ui.waitForIdle()
+                      assertEquals(top.y,pos("week-date-0").y,1f)
+                      assertTrue(pos("slot-0-0").y<after.y-40f)
+                      for(i in 0..17)assertEquals(pos("week-room-$i").y+node("week-room-$i").fetchSemanticsNode().size.height/2f,
+                          pos("slot-$i-0").y+node("slot-$i-0").fetchSemanticsNode().size.height/2f,1f)
+                  }
               }
-              @Test fun wideChoiceResetsToMonth(){
-                  ui.setContent{
-                      var choice by remember{mutableIntStateOf(30)}
-                      Box(Modifier.fillMaxSize().safeDrawingPadding()){
-                          Column(Modifier.requiredWidth(480.dp)){
-                              PeriodStrip(choice,choice==-1){choice=it}
-                              TextButton({choice=-1},Modifier.testTag("month")){Text("M")}
+          
+              @Test fun tabIndicatorIsProgressive(){
+                  ui.setContent {
+                      MaterialTheme(colorScheme=lightColorScheme(primary=androidx.compose.ui.graphics.Color(0xff007239))){
+                          Surface(Modifier.fillMaxSize()){
+                              Column(Modifier.safeDrawingPadding()){
+                                  var active by remember{mutableStateOf(SuiteArea.A)}
+                                  Text(if(motionAllowed())"animate" else "still")
+                                  DeskSections(listOf(SuiteArea.A,SuiteArea.B,SuiteArea.C),active,SuiteLabels()){active=it}
+                              }
                           }
                       }
                   }
-                  node("period-30").assertIsSelected()
-                  val bounds=listOf(1,7,30).map{node("period-$it").fetchSemanticsNode()}
-                  assertTrue(bounds.zipWithNext().all{(a,b)->a.positionInRoot.x+a.size.width<=b.positionInRoot.x+1f})
-                  node("month").performClick()
-                  listOf(1,7,30).forEach{node("period-$it").assertIsNotSelected()}
+                  ui.onNodeWithText("animate").assertExists()
+                  fun width():Int{
+                      val px=node("suite-B").captureToImage().toPixelMap()
+                      return (0 until px.height).maxOf{y->
+                          (0 until px.width).count{x->
+                              val color=px[x,y]
+                              color.green>color.red+.25f && color.green>color.blue+.08f
+                          }
+                      }
+                  }
+                  val before=width()
+                  ui.mainClock.autoAdvance=false
+                  try {
+                      node("suite-B").performClick()
+                      ui.mainClock.advanceTimeBy(96)
+                      val during=width()
+                      ui.mainClock.advanceTimeBy(200)
+                      val finalWidth=width()
+                      assertTrue("indicator $before $during $finalWidth",before==0 && during>before && finalWidth>during)
+                      node("suite-B").assertIsSelected()
+                      node("suite-A").assertIsNotSelected()
+                  }finally{ui.mainClock.autoAdvance=true}
               }
           }
           EOF
