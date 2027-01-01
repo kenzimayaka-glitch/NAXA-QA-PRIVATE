@@ -71,7 +71,7 @@ class AndroidFocusTest {
         }
         fun locate(n:AccessibilityNodeInfo?,label:String):AccessibilityNodeInfo? {
             if(n==null) return null
-            if(n.isVisibleToUser && n.isClickable && n.text?.toString()==label) return n
+            if(n.text?.toString()==label) return n
             for(i in 0 until n.childCount) locate(n.getChild(i),label)?.let { return it }
             return null
         }
@@ -85,11 +85,17 @@ class AndroidFocusTest {
                 val n=locate(bridge.rootInActiveWindow,label)
                 if(n!=null && n.refresh()) {
                     val same=original==null || n==original
-                    val named=n.text?.toString()==label && n.isVisibleToUser && n.isClickable
+                    val named=n.text?.toString()==label && n.isVisibleToUser && n.isEnabled
+                    // AndroidComposeViewAccessibilityDelegateCompat exposes the click
+                    // action only for an unselected radio button. Check BOTH states.
+                    val action=n.actionList.any { it.id==AccessibilityNodeInfo.ACTION_CLICK }
+                    val expected=stage=="after"
+                    val correctActions=n.isCheckable && n.isChecked==expected &&
+                        n.isClickable == !expected && action == !expected
                     val focused=n.isAccessibilityFocused
                     val selected=n.isSelected || n.isChecked
-                    evidence="same=$same name=$named focus=$focused selection=$selected"
-                    if(same && named && (stage=="find" || focused) && (stage!="after" || selected)) return n
+                    evidence="same=$same name=$named focus=$focused selected=$selected checkable=${n.isCheckable} tap=${n.isClickable} action=$action"
+                    if(same && named && correctActions && (stage=="find" || focused) && (stage!="after" || selected)) return n
                 }
                 SystemClock.sleep(180)
             } while(SystemClock.elapsedRealtime()<stop)
