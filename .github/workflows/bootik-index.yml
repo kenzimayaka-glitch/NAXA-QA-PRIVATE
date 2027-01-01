@@ -32,11 +32,13 @@ jobs:
           END
           cat > build.gradle.kts <<'END'
           plugins {
+              id("com.android.library") version "9.7.0-alpha03" apply false
               id("com.android.application") version "9.7.0-alpha03" apply false
               id("com.android.legacy-kapt") version "9.7.0-alpha03" apply false
               id("org.jetbrains.kotlin.plugin.compose") version "2.5.20-Beta1" apply false
               id("org.jetbrains.kotlin.plugin.serialization") version "2.5.20-Beta1" apply false
           }
+          
           END
           cat > app/build.gradle.kts <<'END'
           plugins {
@@ -47,6 +49,7 @@ jobs:
           }
           android {
               namespace="example.probe"
+              sourceSets["main"].kotlin.srcDir("src/navigation3/kotlin")
               compileSdk { version=release(37) { minorApiLevel=2 } }
               defaultConfig { minSdk=26; targetSdk=35 }
               compileOptions { sourceCompatibility=JavaVersion.VERSION_17; targetCompatibility=JavaVersion.VERSION_17 }
@@ -68,6 +71,13 @@ jobs:
               implementation("androidx.room:room-runtime:2.8.5")
               implementation("androidx.room:room-ktx:2.8.5")
               kapt("androidx.room:room-compiler:2.8.5")
+              implementation("androidx.core:core-ktx:1.20.0")
+              implementation("androidx.biometric:biometric:1.4.0")
+              implementation("androidx.fragment:fragment-ktx:1.8.5")
+              implementation("androidx.security:security-crypto:1.1.0")
+              implementation(platform("com.google.firebase:firebase-bom:35.2.0"))
+              implementation("com.google.firebase:firebase-messaging")
+              implementation("com.google.zxing:core:3.5.3")
           }
           tasks.register("versions") {
               doLast {
@@ -83,11 +93,15 @@ jobs:
           import androidx.navigation3.ui.NavDisplay
           import androidx.compose.runtime.Composable
           import androidx.compose.material3.Text
+          import androidx.compose.animation.*
           import kotlinx.serialization.Serializable
           @Serializable data class Page(val key:String):NavKey
-          @Composable fun Demo(){
-           val entries=rememberNavBackStack(Page("test"))
-           NavDisplay(backStack=entries,onBack={if(entries.size>1)entries.removeAt(entries.lastIndex)},entryProvider=entryProvider{entry<Page>{Text(it.key)}})
+          @Composable fun Demo(path:List<String>){
+           val entries=path.map{Page(it)}
+           NavDisplay(backStack=entries,onBack={},transitionSpec={fadeIn() togetherWith fadeOut()},
+              popTransitionSpec={fadeIn() togetherWith fadeOut()},
+              predictivePopTransitionSpec={ _ -> EnterTransition.None togetherWith slideOutHorizontally() },
+              entryProvider=entryProvider{entry<Page>{Text(it.key)}})
           }
           END
           /tmp/gradle-9.9.4/bin/gradle --no-daemon --max-workers=2 :app:versions :app:assembleRelease > /tmp/gradle.log 2>&1 || { tail -65 /tmp/gradle.log | cut -c1-220; exit 1; }
