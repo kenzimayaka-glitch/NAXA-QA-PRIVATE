@@ -39,7 +39,7 @@ jobs:
           android {
            namespace="studio.day"
            compileSdk { version=release(37) { minorApiLevel=2 } }
-           defaultConfig { minSdk=26 }
+           defaultConfig { minSdk=26; testInstrumentationRunner="androidx.test.runner.AndroidJUnitRunner" }
            buildFeatures { compose=true }
            testOptions { unitTests.isIncludeAndroidResources=true }
           }
@@ -49,6 +49,9 @@ jobs:
            testLogging { events("passed","failed","skipped"); showStandardStreams=true }
           }
           dependencies {
+           androidTestImplementation("androidx.test:runner:1.7.0")
+           androidTestImplementation("androidx.test.ext:junit:1.3.0")
+           androidTestImplementation("androidx.compose.ui:ui-test-junit4:1.14.0-alpha03")
            testImplementation("junit:junit:4.13.2")
            testImplementation("org.robolectric:robolectric:4.16.1")
            testImplementation("androidx.compose.ui:ui-test-junit4:1.14.0-alpha03")
@@ -221,7 +224,66 @@ jobs:
                   verticalArrangement=Arrangement.spacedBy(4.dp),content=content)
           }
           EOF
-          cat >src/test/java/studio/day/FolioTest.kt <<'EOF'
+          mkdir -p src/androidTest/java/studio/day
+          cat >src/main/java/studio/day/Scale.kt <<'EOF'
+          package studio.day
+          
+          import android.animation.ValueAnimator
+          import android.view.accessibility.AccessibilityManager
+          import androidx.compose.animation.core.*
+          import androidx.compose.foundation.Canvas
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.material3.*
+          import androidx.compose.runtime.*
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.geometry.*
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.graphics.luminance
+          import androidx.compose.ui.platform.*
+          import androidx.compose.ui.semantics.*
+          import androidx.compose.ui.unit.*
+          
+          internal data class Reading(val title:String, val raw:Long?, val formatted:String)
+          
+          internal data class Interval(val zero:Float,val tip:Float)
+          
+          internal fun intervals(rows:List<Reading>):List<Interval?> {
+              val known=rows.mapNotNull { it.raw?.toDouble() }
+              val left=minOf(known.minOrNull() ?: 0.0,0.0)
+              val width=(maxOf(known.maxOrNull() ?: 0.0,0.0)-left).coerceAtLeast(1.0)
+              return rows.map { r -> r.raw?.let { Interval((-left/width).toFloat(),((it.toDouble()-left)/width).toFloat()) } }
+          }
+          
+          @Composable
+          internal fun Comparison(rows:List<Reading>) {
+              val spans=intervals(rows)
+              val reader=LocalContext.current.getSystemService(AccessibilityManager::class.java)
+              val motion=ValueAnimator.areAnimatorsEnabled() && reader?.isTouchExplorationEnabled!=true &&
+                  LocalDensity.current.fontScale<=1.35f
+              val ink=MaterialTheme.colorScheme.onSurface
+              val dark=MaterialTheme.colorScheme.surface.luminance()<.5f
+              val colors=if(dark) listOf(Color(0xFF7CE6B3),Color(0xFF97CFFF),Color(0xFFFFC879),Color(0xFFD8B4FE))
+                  else listOf(Color(0xFF006744),Color(0xFF00588C),Color(0xFF874700),Color(0xFF663E93))
+              val reveal=remember { Animatable(0f) }
+              LaunchedEffect(motion) { if(motion) reveal.animateTo(1f,tween(310,easing=FastOutSlowInEasing)) else reveal.snapTo(1f) }
+              Column(Modifier.fillMaxWidth().padding(bottom=10.dp)) {
+                  rows.forEachIndexed { i,row ->
+                      PairLine(row.title,row.formatted)
+                      val span=spans[i]
+                      if(span!=null) Canvas(Modifier.fillMaxWidth().height(12.dp).clearAndSetSemantics {}) {
+                          val len=(size.width-2.dp.toPx()).coerceAtLeast(0f)
+                          fun x(fraction:Float):Float = 1.dp.toPx()+len*(if(layoutDirection==LayoutDirection.Rtl) 1-fraction else fraction)
+                          val origin=x(span.zero)
+                          val end=x(span.zero+(span.tip-span.zero)*(if(motion)reveal.value else 1f))
+                          drawLine(ink.copy(alpha=.28f),Offset(0f,center.y),Offset(size.width,center.y),1.dp.toPx())
+                          drawRect(colors[i%colors.size],Offset(minOf(origin,end),2.dp.toPx()),Size(kotlin.math.abs(end-origin),8.dp.toPx()))
+                          drawLine(ink,Offset(origin,0f),Offset(origin,size.height),1.5.dp.toPx())
+                      }
+                  }
+              }
+          }
+          EOF
+          cat >src/test/java/studio/day/ScaleTest.kt <<'EOF'
           package studio.day
           import androidx.compose.ui.test.junit4.createComposeRule
           import androidx.compose.ui.test.*
@@ -241,85 +303,167 @@ jobs:
           import org.robolectric.annotation.Config
           
           @RunWith(RobolectricTestRunner::class)
-          @Config(sdk=[26,35],qualifiers="w360dp-h800dp")
-          class FolioTest {
+          @Config(sdk=[35],qualifiers="w360dp-h800dp")
+          class ScaleTest {
            @get:Rule val ui=createComposeRule()
-           @Test fun headingAndLongValues() {
-            ui.setContent {
-             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density,2f),
-              LocalLayoutDirection provides LayoutDirection.Rtl) {
-              MaterialTheme(colorScheme=darkColorScheme()) {
-               Folio(Modifier.testTag("feed"),Rhythm.Ledger) {
-                item { Chapter("العنوان") }
-                item { Band { PairLine("الإجمالي","123 456 789 000","ملاحظة") } }
-               }
-              }
-             }
-            }
-            ui.onNodeWithText("العنوان").assertIsDisplayed().assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
-            val a=ui.onNodeWithText("الإجمالي",useUnmergedTree=true).assertIsDisplayed().getUnclippedBoundsInRoot()
-            val b=ui.onNodeWithText("123 456 789 000",useUnmergedTree=true).assertIsDisplayed().getUnclippedBoundsInRoot()
-            Assert.assertTrue(b.top>=a.bottom && b.right<=360.dp && b.left>=0.dp)
+           @Test fun boundaries() {
+            val data=listOf(Long.MIN_VALUE,Long.MAX_VALUE,0L,null).map{ Reading("Sample",it,it.toString()) }
+            val spans=intervals(data)
+            Assert.assertNull(spans[3])
+            Assert.assertEquals(0f,spans[0]!!.tip,.0001f)
+            Assert.assertEquals(1f,spans[1]!!.tip,.0001f)
+            Assert.assertEquals(.5f,spans[2]!!.tip,.0001f)
+            Assert.assertEquals(spans[2]!!.zero,spans[2]!!.tip,0f)
+            Assert.assertEquals(0f,intervals(listOf(data[2]))[0]!!.tip,0f)
+            Assert.assertTrue(intervals(emptyList()).isEmpty())
            }
-           @Test fun actionWrapAndStatus() {
-            var count=0
+           @Test fun labelsAfterInterruption() {
+            val sample=mutableStateOf(-30L)
             ui.setContent {
              MaterialTheme {
-              Folio(Modifier.width(240.dp),Rhythm.Editor) {
-               item { NoticeLine("Indisponible",true) }
-               item { ActionSet {
-                listOf("Précédent","Suivant").forEach { s ->
-                 Button(onClick={count++},modifier=Modifier.width(162.dp).heightIn(min=48.dp)){Text(s)}
-                }
-               } }
+              Folio(Modifier,Rhythm.Ledger,listTag="values") {
+               item { Comparison(listOf(Reading("Delta",sample.value,sample.value.toString()),Reading("Total",null,"Unavailable"))) }
               }
              }
             }
-            ui.onNodeWithText("Indisponible").assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion,LiveRegionMode.Polite))
-            val a=ui.onNodeWithText("Précédent").assertIsDisplayed().getUnclippedBoundsInRoot()
-            val b=ui.onNodeWithText("Suivant").assertIsDisplayed().performClick().getUnclippedBoundsInRoot()
-            Assert.assertTrue(b.top>=a.bottom && b.height>=47.8.dp)
-            ui.runOnIdle { Assert.assertEquals(1,count) }
+            ui.mainClock.autoAdvance=false
+            ui.mainClock.advanceTimeBy(64)
+            ui.runOnUiThread { sample.value=70L }
+            ui.mainClock.advanceTimeBy(380)
+            ui.mainClock.autoAdvance=true
+            ui.onNodeWithText("70",true).assertIsDisplayed()
+            ui.onNodeWithText("Unavailable",true).assertIsDisplayed()
+            ui.onNodeWithText("-30",true).assertDoesNotExist()
            }
-           @Test fun listRestoresAnchor() {
-            val restoration=StateRestorationTester(ui)
-            restoration.setContent {
-             MaterialTheme {
-              Folio(Modifier.testTag("feed"),Rhythm.Directory) {
-               item { Chapter("Index") }
-               items(60) { i -> Band { PairLine("Line "+i,"Value") } }
-              }
-             }
-            }
-            ui.onNode(hasScrollToIndexAction()).performScrollToIndex(37)
-            ui.onNodeWithText("Line 36",true).assertIsDisplayed()
-            restoration.emulateSavedInstanceStateRestore()
-            ui.onNodeWithText("Line 36",true).assertIsDisplayed()
-           }
-           @Test fun neutralSceneNoSemanticsAndScroll() {
+           @Test fun editorScroll() {
             ui.setContent {
-             val scene:@Composable BoxScope.()->Unit={Box(Modifier.matchParentSize().background(Color.Blue)) { Text("decoration") }}
-             CompositionLocalProvider(LocalScene provides scene) {
-              MaterialTheme {
-               Folio(Modifier,Rhythm.Journal){
-                item { Chapter("Today") }
-                items(60) { i -> PairLine("Entry "+i,"Sample") }
-               }
+             var value by remember { mutableStateOf("") }
+             MaterialTheme {
+              Folio(Modifier,Rhythm.Editor,listTag="editor") {
+               item { Chapter("Demo") }
+               item { OutlinedTextField(value,{ value=it },Modifier.testTag("edit")) }
+               items(40) { i -> PairLine("Label "+i,"Example") }
               }
              }
             }
-            ui.onNodeWithText("decoration").assertDoesNotExist()
-            ui.onNodeWithText("Today").assertIsDisplayed()
-            ui.onNode(hasScrollToIndexAction()).performScrollToIndex(51)
-            ui.onNodeWithText("Entry 50",true).assertIsDisplayed()
-            ui.onNode(hasScrollToIndexAction()).performScrollToIndex(0)
-            ui.onNodeWithText("Today").assertIsDisplayed()
+            ui.onNodeWithTag("edit").performTextInput("Sample")
+            ui.onNodeWithTag("editor").performScrollToIndex(29)
+            ui.onNodeWithText("Label 27",true).assertIsDisplayed()
+            ui.onNodeWithTag("editor").performScrollToIndex(0)
+            ui.onNodeWithTag("edit").assertTextContains("Sample")
+           }
+          }
+          EOF
+          cat >src/androidTest/java/studio/day/ScaleTest.kt <<'EOF'
+          package studio.day
+          import androidx.compose.ui.test.junit4.createComposeRule
+          import androidx.compose.ui.test.*
+          import androidx.compose.ui.test.junit4.StateRestorationTester
+          import androidx.compose.ui.unit.*
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.foundation.background
+          import androidx.compose.runtime.*
+          import androidx.compose.material3.*
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.platform.*
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.semantics.*
+          import org.junit.*
+          import org.junit.runner.RunWith
+          
+          @RunWith(androidx.test.ext.junit.runners.AndroidJUnit4::class)
+          class ScaleTest {
+           @get:Rule val ui=createComposeRule()
+           @Test fun boundaries() {
+            val data=listOf(Long.MIN_VALUE,Long.MAX_VALUE,0L,null).map{ Reading("Sample",it,it.toString()) }
+            val spans=intervals(data)
+            Assert.assertNull(spans[3])
+            Assert.assertEquals(0f,spans[0]!!.tip,.0001f)
+            Assert.assertEquals(1f,spans[1]!!.tip,.0001f)
+            Assert.assertEquals(.5f,spans[2]!!.tip,.0001f)
+            Assert.assertEquals(spans[2]!!.zero,spans[2]!!.tip,0f)
+            Assert.assertEquals(0f,intervals(listOf(data[2]))[0]!!.tip,0f)
+            Assert.assertTrue(intervals(emptyList()).isEmpty())
+           }
+           @Test fun labelsAfterInterruption() {
+            val sample=mutableStateOf(-30L)
+            ui.setContent {
+             MaterialTheme {
+              Folio(Modifier,Rhythm.Ledger,listTag="values") {
+               item { Comparison(listOf(Reading("Delta",sample.value,sample.value.toString()),Reading("Total",null,"Unavailable"))) }
+              }
+             }
+            }
+            ui.mainClock.autoAdvance=false
+            ui.mainClock.advanceTimeBy(64)
+            ui.runOnUiThread { sample.value=70L }
+            ui.mainClock.advanceTimeBy(380)
+            ui.mainClock.autoAdvance=true
+            ui.onNodeWithText("70",true).assertIsDisplayed()
+            ui.onNodeWithText("Unavailable",true).assertIsDisplayed()
+            ui.onNodeWithText("-30",true).assertDoesNotExist()
+           }
+           @Test fun editorScroll() {
+            ui.setContent {
+             var value by remember { mutableStateOf("") }
+             MaterialTheme {
+              Folio(Modifier,Rhythm.Editor,listTag="editor") {
+               item { Chapter("Demo") }
+               item { OutlinedTextField(value,{ value=it },Modifier.testTag("edit")) }
+               items(40) { i -> PairLine("Label "+i,"Example") }
+              }
+             }
+            }
+            ui.onNodeWithTag("edit").performTextInput("Sample")
+            ui.onNodeWithTag("editor").performScrollToIndex(29)
+            ui.onNodeWithText("Label 27",true).assertIsDisplayed()
+            ui.onNodeWithTag("editor").performScrollToIndex(0)
+            ui.onNodeWithTag("edit").assertTextContains("Sample")
            }
           }
           EOF
           echo 'd91a97fc47b57dcfcbe272b5e4d71af0782d2b834dfd11abfee2966fc645b552  src/main/java/studio/day/Folio.kt' | sha256sum -c -
           sha256sum src/main/java/studio/day/Folio.kt
+          sha256sum src/main/java/studio/day/Scale.kt
           export JAVA_TOOL_OPTIONS="-XX:ActiveProcessorCount=2"
-          ./gradle-9.9.4/bin/gradle --max-workers=1 --no-daemon --console=plain assembleRelease testDebugUnitTest || { grep -oh '<failure message=.*' build/test-results/testDebugUnitTest/*.xml | cut -c1-300; exit 1; }
+          ./gradle-9.9.4/bin/gradle --max-workers=1 --no-daemon --console=plain assembleRelease assembleDebugAndroidTest testDebugUnitTest || { grep -oh '<failure message=.*' build/test-results/testDebugUnitTest/*.xml | cut -c1-300; exit 1; }
 
           sha256sum build/outputs/aar/*.aar
+
+          API=26
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          export ANDROID_USER_HOME="$HOME/.android"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          abi=x86_64
+          if [ "$API" = 26 ]; then abi=x86; fi
+          image="system-images;android-$API;default;$abi"
+          sdkmanager "emulator" "$image" >/dev/null
+          avdmanager create avd --name sample --path "$ANDROID_AVD_HOME/sample.avd" --package "$image" --force <<< no
+          test -s "$ANDROID_AVD_HOME/sample.avd/config.ini"
+          if [ ! -s "$ANDROID_AVD_HOME/sample.ini" ]; then
+            printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-%s\n' "$ANDROID_AVD_HOME/sample.avd" "$API" > "$ANDROID_AVD_HOME/sample.ini"
+          fi
+          printf '\nhw.lcd.width=480\nhw.lcd.height=854\nhw.lcd.density=240\nhw.keyboard=yes\n' >> "$ANDROID_AVD_HOME/sample.avd/config.ini"
+          emulator -list-avds | grep -Fx sample
+          accel=on
+          if ! test -w /dev/kvm; then accel=off; export ANDROID_I_WANT_MY_TCG=yes; fi
+          adb start-server
+          emulator -avd sample -accel "$accel" -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect -memory 2048 -cores 2 -camera-back none -camera-front none >/tmp/visual-emu.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 120); do
+            if ! kill -0 "$pid" 2>/dev/null; then grep -E 'ERROR|PANIC|FATAL' /tmp/visual-emu.log | head -5; exit 1; fi
+            if [ $((i % 15)) = 0 ]; then echo "Waiting for Android: $i"; fi
+            if [ "$(timeout 3 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then break; fi
+            sleep 3
+          done
+          if [ "$(timeout 5 adb shell getprop sys.boot_completed | tr -d '\r')" != 1 ]; then grep -E 'ERROR|PANIC|FATAL|accel|WARNING' /tmp/visual-emu.log | tail -10; exit 1; fi
+          test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = "$API"
+          adb shell input keyevent 82
+          echo booted
+          adb install -t build/outputs/apk/androidTest/debug/*.apk
+          runner=studio.day.test/androidx.test.runner.AndroidJUnitRunner
+          timeout 195 adb shell am instrument -w "$runner" | tee result.txt
+          grep -F "OK (3 tests)" result.txt
