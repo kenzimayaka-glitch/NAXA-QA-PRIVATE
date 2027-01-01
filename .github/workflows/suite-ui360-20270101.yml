@@ -8,17 +8,11 @@ jobs:
   preview:
     if: github.repository == 'kenzimayaka-glitch/NAXA-QA-PRIVATE' && github.run_attempt == 1 && github.event.deleted == false
     runs-on: ubuntu-24.04
-    timeout-minutes: 18
-    strategy:
-      fail-fast: false
-      matrix:
-        api: [26, 35]
-    env:
-      API: ${{ matrix.api }}
+    timeout-minutes: 14
     steps:
       - name: Compile synthetic graph only
         run: |
-          set -euo pipefail
+          set -eu
           cd "$RUNNER_TEMP"
           export JAVA_HOME="$JAVA_HOME_17_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
@@ -28,16 +22,6 @@ jobs:
           curl -fsSL "$url" -o graph.zip
           echo "$(curl -fsSL "$url.sha256")  graph.zip" | sha256sum -c -
           unzip -q graph.zip
-          bin="$ANDROID_HOME/cmdline-tools/latest/bin"
-          arch=x86_64
-          if [ "$API" = 26 ]; then arch=x86; fi
-          img="system-images;android-$API;google_apis;$arch"
-          "$bin/sdkmanager" "emulator" "platform-tools" "$img" > /dev/null
-          echo no | "$bin/avdmanager" create avd --name desk --package "$img" --device pixel_6 >/dev/null
-          if [ ! -w /dev/kvm ]; then sudo setfacl -m u:"$USER":rw /dev/kvm; fi
-          export PATH="$ANDROID_HOME/platform-tools:$PATH"
-          "$ANDROID_HOME/emulator/emulator" -avd desk -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -no-metrics > "$RUNNER_TEMP/emu.log" 2>&1 &
-          trap 'adb -e emu kill >/dev/null 2>&1 || true' EXIT
           mkdir -p pilot/src/main/java
           cd pilot
           cat > settings.gradle.kts <<'EOF'
@@ -55,7 +39,7 @@ jobs:
           android {
               namespace="org.example.preview"
               compileSdk { version = release(37) { minorApiLevel = 2 } }
-              defaultConfig { minSdk=26; testInstrumentationRunner="androidx.test.runner.AndroidJUnitRunner" }
+              defaultConfig { minSdk=26 }
               testOptions { unitTests.isIncludeAndroidResources=true }
               buildFeatures { compose=true }
           }
@@ -63,12 +47,11 @@ jobs:
           tasks.withType<Test>().configureEach {
               maxHeapSize="3g"
               systemProperty("robolectric.dependency.repo.url","https://repo.maven.apache.org/maven2/")
-              testLogging { events("passed","failed","skipped") }
+              testLogging { showStandardStreams=true; exceptionFormat=org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL; events("passed","failed","skipped") }
           }
           dependencies {
-              androidTestImplementation("androidx.test:runner:1.7.0")
-              androidTestImplementation("androidx.test.ext:junit:1.3.0")
-              androidTestImplementation("androidx.compose.ui:ui-test-junit4:1.14.0-alpha03")
+              testImplementation("org.robolectric:robolectric:4.16.1")
+              testImplementation("androidx.compose.ui:ui-test-junit4:1.14.0-alpha03")
               debugImplementation("androidx.compose.ui:ui-test-manifest:1.14.0-alpha03")
               testImplementation("junit:junit:4.13.2")
               implementation("org.jetbrains.kotlinx:kotlinx-serialization-core:1.13.0")
@@ -85,291 +68,146 @@ jobs:
           EOF
           echo '<manifest/>' > src/main/AndroidManifest.xml
           echo 'android.useAndroidX=true' > gradle.properties
-          echo 'org.gradle.jvmargs=-Xmx5g -XX:ActiveProcessorCount=3 -Dfile.encoding=UTF-8' >> gradle.properties
-          echo 'org.gradle.workers.max=2' >> gradle.properties
-          mkdir -p src/androidTest/java
-          cat > src/main/java/SuiteAtlas.kt <<'EOF'
+          mkdir -p src/test/java
+          cat > src/main/java/SuiteWeek.kt <<'EOF'
           package cm.naxa.naxahotel
           
-          import androidx.compose.animation.core.animateFloatAsState
-          import androidx.compose.animation.core.tween
           import androidx.compose.foundation.*
           import androidx.compose.foundation.layout.*
-          import androidx.compose.foundation.selection.selectable
-          import androidx.compose.foundation.selection.selectableGroup
-          import androidx.compose.foundation.shape.RoundedCornerShape
           import androidx.compose.material3.*
           import androidx.compose.runtime.*
-          import androidx.compose.runtime.saveable.rememberSaveable
           import androidx.compose.ui.*
-          import androidx.compose.ui.graphics.*
-          import androidx.compose.ui.layout.ContentScale
+          import androidx.compose.ui.draw.clipToBounds
           import androidx.compose.ui.platform.*
-          import androidx.compose.ui.res.painterResource
           import androidx.compose.ui.semantics.*
-          import androidx.compose.ui.text.font.*
           import androidx.compose.ui.unit.*
-          import androidx.navigation3.runtime.NavKey
-          import kotlinx.serialization.Serializable
-          import java.time.LocalDate
-          import java.time.format.DateTimeFormatter
-          import java.text.NumberFormat
-          import java.util.Locale
           
-          // No session, property, guest, booking or account data is serialized.
-          @Serializable internal enum class EntryPlace: NavKey { HOME, STAFF, PRACTICE, CONNECTED }
-          @Serializable internal data class WorkPlace(val area:String,val detail:Boolean=false):NavKey
-          
-          internal val hotelShapes=Shapes(
-              extraSmall=RoundedCornerShape(4.dp),small=RoundedCornerShape(6.dp),
-              medium=RoundedCornerShape(10.dp),large=RoundedCornerShape(14.dp),extraLarge=RoundedCornerShape(20.dp)
-          )
-          
-          @Composable internal fun hotelType():Typography {
-              val rtl=LocalLayoutDirection.current==LayoutDirection.Rtl
-              return remember(rtl){
-                  val base=Typography()
-                  val face=if(rtl)FontFamily.SansSerif else FontFamily.Serif
-                  Typography(
-                      headlineLarge=base.headlineLarge.copy(fontFamily=face,fontSize=35.sp,lineHeight=44.sp),
-                      headlineMedium=base.headlineMedium.copy(fontFamily=face,fontSize=29.sp,lineHeight=38.sp),
-                      headlineSmall=base.headlineSmall.copy(fontFamily=face,fontSize=25.sp,lineHeight=34.sp),
-                      titleLarge=base.titleLarge.copy(fontWeight=FontWeight.SemiBold,lineHeight=31.sp),
-                      titleMedium=base.titleMedium.copy(fontWeight=FontWeight.SemiBold,lineHeight=24.sp),
-                      bodyLarge=base.bodyLarge.copy(lineHeight=25.sp),
-                      labelLarge=base.labelLarge.copy(fontWeight=FontWeight.SemiBold,lineHeight=21.sp)
-                  )
-              }
-          }
-          
-          @Composable internal fun motionAllowed():Boolean {
-              val manager=LocalContext.current.getSystemService(android.view.accessibility.AccessibilityManager::class.java)
-              var exploring by remember(manager){mutableStateOf(manager?.isTouchExplorationEnabled==true)}
-              DisposableEffect(manager){
-                  val listener=android.view.accessibility.AccessibilityManager.TouchExplorationStateChangeListener { exploring=it }
-                  manager?.addTouchExplorationStateChangeListener(listener)
-                  onDispose { manager?.removeTouchExplorationStateChangeListener(listener) }
-              }
-              return android.animation.ValueAnimator.areAnimatorsEnabled() && !exploring
-          }
-          
-          // A property panorama carries only a title and context. It is never evidence of a room.
-          @Composable internal fun DeskPanorama(title:String,topic:String,image:Int,tag:String) {
-              val bg=MaterialTheme.colorScheme.background
-              val ink=MaterialTheme.colorScheme.onBackground
-              BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min=184.dp).testTag(tag)
-                  .semantics(mergeDescendants=true){heading()}){
-                  val narrow=maxWidth<350.dp
-                  Image(painterResource(image),null,Modifier.matchParentSize(),contentScale=ContentScale.Crop)
-                  Box(Modifier.matchParentSize().background(Brush.verticalGradient(
-                      0f to Color.Transparent,.22f to bg.copy(alpha=.18f),.58f to bg.copy(alpha=.96f),1f to bg)))
-                  Column(Modifier.align(Alignment.BottomStart).padding(top=98.dp)
-                      .fillMaxWidth().background(Brush.verticalGradient(listOf(bg.copy(alpha=.85f),bg)))
-                      .padding(start=20.dp,end=20.dp,top=12.dp,bottom=6.dp)){
-                      Text(topic,color=ink,style=MaterialTheme.typography.labelLarge)
-                      Text(title,color=ink,style=if(narrow || LocalDensity.current.fontScale>1.4f)
-                          MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineLarge)
-                  }
-              }
-          }
-          
-          // A large mode of the same control, not an additional destination.
-          @Composable internal fun DeskSections(areas:List<SuiteArea>,current:SuiteArea,labels:SuiteLabels,select:(SuiteArea)->Unit) {
-              val active=MaterialTheme.colorScheme.primary
-              val ink=MaterialTheme.colorScheme.onSurface
-              val move=motionAllowed()
-              Row(Modifier.fillMaxWidth().selectableGroup().horizontalScroll(rememberScrollState()).padding(horizontal=12.dp)){
-                  areas.forEach { area->
-                      val picked=current==area
-                      val marker by animateFloatAsState(if(picked)1f else 0f,tween(if(move)170 else 0),label="focus")
-                      Column(Modifier.testTag("suite-"+area.name)
-                          .selectable(picked,role=Role.Tab){select(area)}
-                          .width(IntrinsicSize.Max).heightIn(min=52.dp).padding(horizontal=10.dp),
-                          verticalArrangement=Arrangement.Center) {
-                          Text(labels(area.title),style=MaterialTheme.typography.titleMedium,color=ink,
-                              modifier=Modifier.padding(vertical=10.dp))
-                          Box(Modifier.fillMaxWidth().height(3.dp).graphicsLayer{scaleX=marker}.background(active))
+          /** Keep dates above the room scroller. Each axis has just one drag owner.
+           * When an entire slot no longer fits, pivot to single-day reading with explicit paging.
+           */
+          @Composable internal fun SuiteWeek(
+              names:List<String>,dates:List<String>,label:String,previous:String,next:String,
+              slot:@Composable (room:Int,night:Int,modifier:Modifier)->Unit
+          ){
+              if(names.isEmpty() || dates.size!=7)return
+              val scale=LocalDensity.current.fontScale.coerceAtLeast(1f)
+              val h=(74f*scale).dp
+              val w=(96f*scale).dp
+              val roomWidth=(88f*scale).dp
+              val y=rememberScrollState()
+              val x=rememberScrollState()
+              val maxBody=(LocalConfiguration.current.screenHeightDp*.42f).dp.coerceAtLeast(h)
+              BoxWithConstraints(Modifier.fillMaxWidth().testTag("pro-grid")){
+                  if(maxWidth < roomWidth+w){
+                      var day by androidx.compose.runtime.saveable.rememberSaveable{mutableIntStateOf(0)}
+                      Column(Modifier.fillMaxWidth().testTag("week-reading")){
+                          Text(dates[day],Modifier.testTag("week-current").semantics{
+                              heading();liveRegion=LiveRegionMode.Polite
+                          },style=MaterialTheme.typography.titleLarge)
+                          TextButton({day--},enabled=day>0,modifier=Modifier.heightIn(min=48.dp).testTag("week-previous")){Text(previous)}
+                          TextButton({day++},enabled=day<6,modifier=Modifier.heightIn(min=48.dp).testTag("week-next")){Text(next)}
+                          Column(Modifier.fillMaxWidth().heightIn(max=maxBody).verticalScroll(y)){
+                              names.forEachIndexed { index,name->
+                                  Text(label+" · "+name,style=MaterialTheme.typography.titleMedium)
+                                  slot(index,day,Modifier.fillMaxWidth().heightIn(min=52.dp))
+                              }
+                          }
                       }
-                  }
-              }
-          }
-          
-          @Composable internal fun HotelMovements(arrivals:@Composable ()->Unit,departures:@Composable ()->Unit){
-              BoxWithConstraints(Modifier.fillMaxWidth()){
-                  if(maxWidth.value/LocalDensity.current.fontScale>=332f){
-                      Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(16.dp)){
-                          Column(Modifier.weight(1f)){arrivals()}
-                          Column(Modifier.weight(1f)){departures()}
-                      }
-                  }else Column(verticalArrangement=Arrangement.spacedBy(12.dp)){arrivals(); departures()}
-              }
-          }
-          
-          // Select a night in context without changing the stay or claiming a vacant room.
-          @Composable internal fun NightPlan(first:LocalDate,nights:List<Int>,inventory:Int,offset:Int,moveTo:(Int)->Unit){
-              if(inventory<=0 || nights.size!=30 || nights.any{it !in 0..inventory})return
-              val locale=Locale.forLanguageTag(suiteLanguage)
-              val date=remember(locale){DateTimeFormatter.ofPattern("EEEE d MMMM uuuu",locale)}
-              val small=remember(locale){DateTimeFormatter.ofPattern("d MMM",locale)}
-              val count=remember(locale){NumberFormat.getIntegerInstance(locale)}
-              val ink=MaterialTheme.colorScheme.onSurface
-              val action=MaterialTheme.colorScheme.primary
-              val rtl=LocalLayoutDirection.current==LayoutDirection.Rtl
-              val animate=motionAllowed()
-              var pick by rememberSaveable(first.toEpochDay()){mutableIntStateOf(offset)}
-              val active=pick.takeIf{it in offset until offset+5} ?: offset
-              fun label(i:Int)=first.plusDays(i.toLong()).format(date)+" · "+
-                  t("Chambres engagées","Booked rooms","الغرف المحجوزة")+" "+count.format(nights[i])+" / "+count.format(inventory)
-              val start=first.plusDays(offset.toLong()).format(small)
-              val end=first.plusDays(offset+4L).format(small)
-              Text("$start – $end",style=MaterialTheme.typography.titleLarge,modifier=Modifier.semantics{heading()})
-              BoxWithConstraints(Modifier.fillMaxWidth()){
-                  val cols=if(maxWidth.value / LocalDensity.current.fontScale>=520f)10 else 5
-                  if(maxWidth.value/cols>=48f && LocalDensity.current.fontScale<1.55f){
-                      Column(Modifier.selectableGroup().testTag("night-map"),verticalArrangement=Arrangement.spacedBy(5.dp)){
-                          for(row in 0 until 30/cols) Row(Modifier.fillMaxWidth()){
-                              repeat(cols){ col->
-                                  val i=row*cols+col
-                                  val selected=i==active
-                                  val spoken=label(i)
-                                  val share=nights[i].toFloat()/inventory
-                                  val focus by animateFloatAsState(if(selected)1f else 0f,tween(if(animate)150 else 0),label="night")
-                                  Column(Modifier.weight(1f).heightIn(min=54.dp).testTag("night-$i")
-                                      .selectable(selected,role=Role.RadioButton){
-                                          val page=i/5*5
-                                          pick=i
-                                          if(page!=offset)moveTo(i)
-                                      }.semantics{contentDescription=spoken}.padding(horizontal=3.dp,vertical=4.dp),
-                                      horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
-                                      Text(count.format(first.plusDays(i.toLong()).dayOfMonth),color=ink,
-                                          style=MaterialTheme.typography.titleMedium,modifier=Modifier.clearAndSetSemantics{})
-                                      Canvas(Modifier.fillMaxWidth().height(12.dp)){
-                                          drawRect(ink.copy(alpha=.12f))
-                                          val w=size.width*share
-                                          drawRect(action,androidx.compose.ui.geometry.Offset(if(rtl)size.width-w else 0f,0f),
-                                              androidx.compose.ui.geometry.Size(w,size.height))
+                  }else{
+                      val width=((maxWidth-roomWidth)/7f).coerceAtLeast(w)
+                      Column(Modifier.fillMaxWidth()){
+                          Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                              Text(label,Modifier.width(roomWidth).semantics{heading()},style=MaterialTheme.typography.labelLarge)
+                              Box(Modifier.weight(1f).clipToBounds()){
+                                  Row(Modifier.wrapContentWidth(Alignment.Start,unbounded=true).offset{IntOffset(-x.value,0)}){
+                                      dates.forEachIndexed{index,date->
+                                          Text(date,Modifier.width(width).padding(6.dp).testTag("week-date-$index")
+                                              .semantics{heading()},style=MaterialTheme.typography.labelLarge)
                                       }
-                                      Spacer(Modifier.padding(top=3.dp).fillMaxWidth().height(3.dp)
-                                          .graphicsLayer{scaleX=focus}.background(ink))
+                                  }
+                              }
+                          }
+                          HorizontalDivider()
+                          Row(Modifier.fillMaxWidth().heightIn(max=maxBody).verticalScroll(y).testTag("week-rooms")){
+                              Column(Modifier.width(roomWidth)){
+                                  names.forEachIndexed{index,name->
+                                      Box(Modifier.fillMaxWidth().height(h),contentAlignment=Alignment.CenterStart){
+                                          Text(name,Modifier.testTag("week-room-$index"),style=MaterialTheme.typography.labelLarge,
+                                              maxLines=3,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                      }
+                                  }
+                              }
+                              Row(Modifier.weight(1f).horizontalScroll(x).testTag("week-nights")){
+                                  repeat(7){night->
+                                      Column(Modifier.width(width)){
+                                          repeat(names.size){room-> slot(room,night,Modifier.size(width,h))}
+                                      }
                                   }
                               }
                           }
                       }
                   }
               }
-              Text(label(active),style=MaterialTheme.typography.titleMedium,
-                  modifier=Modifier.testTag("night-reading").semantics{liveRegion=LiveRegionMode.Polite})
-          }
-          
-          @Composable internal fun LedgerEntry(modifier:Modifier=Modifier,content:@Composable ColumnScope.()->Unit){
-              Column(modifier.fillMaxWidth()){
-                  HorizontalDivider()
-                  content()
-              }
-          }
-          
-          @Composable internal fun LedgerAction(
-              onClick:()->Unit,modifier:Modifier=Modifier,enabled:Boolean=true,content:@Composable ColumnScope.()->Unit
-          ){
-              Surface(onClick=onClick,enabled=enabled,modifier=modifier.fillMaxWidth().heightIn(min=52.dp),
-                  color=MaterialTheme.colorScheme.background){
-                  Column(Modifier.fillMaxWidth()){
-                      HorizontalDivider()
-                      content()
-                  }
-              }
           }
           EOF
-          test "$(git hash-object src/main/java/SuiteAtlas.kt)" = "ef0a4a66000551a9933074ebbbd92016ae0b6b94"
-          cat > src/main/java/Synthetic.kt <<'EOF'
-          package cm.naxa.naxahotel
-          internal enum class SuiteArea(val title:String){A("One"),B("Two"),C("Three"),D("Four")}
-          internal class SuiteLabels { operator fun invoke(key:String)=key }
-          internal var suiteLanguage="fr"
-          internal fun t(fr:String,en:String,ar:String)=when(suiteLanguage){"ar"->ar;"en"->en;else->fr}
-          EOF
-          cat > src/androidTest/java/DeskDeviceTest.kt <<'EOF'
+          test "$(git hash-object src/main/java/SuiteWeek.kt)" = "6f09786b4fad03a717e61c12f7b1ccffad1da3a7"
+          cat > src/test/java/WeekTest.kt <<'EOF'
           package cm.naxa.naxahotel
           
           import androidx.compose.runtime.*
           import androidx.compose.foundation.layout.*
-          import androidx.compose.foundation.rememberScrollState
-          import androidx.compose.foundation.verticalScroll
-          import androidx.compose.material3.*
+          import androidx.compose.material3.Text
           import androidx.compose.ui.Modifier
           import androidx.compose.ui.test.*
           import androidx.compose.ui.test.junit4.createComposeRule
           import androidx.compose.ui.unit.*
           import androidx.compose.ui.platform.*
           import org.junit.*
-          import java.time.LocalDate
+          import org.junit.runner.RunWith
+          import org.robolectric.RobolectricTestRunner
+          import org.robolectric.annotation.Config
           
-          class DeskDeviceTest {
-              @get:Rule val compose=createComposeRule()
-          
-              @Test fun dayPanelReflowsWithLanguageThemeAndType(){
-                  var mode by mutableIntStateOf(0)
-                  var events by mutableIntStateOf(0)
-                  val date=LocalDate.of(2027,2,20)
-                  val languages=listOf("fr","en","ar")
-                  val key=listOf("Chambres engagées","Booked rooms","الغرف المحجوزة")
-                  val initial=suiteLanguage
-                  try{
-                      compose.setContent{
-                          val i=mode
-                          val direction=if(i%3==2) LayoutDirection.Rtl else LayoutDirection.Ltr
-                          val scale=listOf(1f,1.5f,2f)[(i/6)%3]
-                          CompositionLocalProvider(LocalLayoutDirection provides direction,
-                              LocalDensity provides Density(LocalDensity.current.density,scale)){
-                              MaterialTheme(colorScheme=if(i%6<3)lightColorScheme() else darkColorScheme(),
-                                  typography=hotelType(),shapes=hotelShapes){
-                                  Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState())){
-                                      LedgerAction(onClick={events++},modifier=Modifier.testTag("tap")){
-                                          Text(languages[i%3])
-                                      }
-                                      NightPlan(date,List(30){it%4},3,0){}
-                                      HotelMovements({Text("A",Modifier.testTag("a"))},{Text("B",Modifier.testTag("b"))})
-                                  }
-                              }
+          @RunWith(RobolectricTestRunner::class)
+          @Config(sdk=[26,35],qualifiers="w340dp-h820dp")
+          class WeekTest {
+              @get:Rule val ui=createComposeRule()
+              private fun setup(dir:LayoutDirection,scale:Float){
+                  ui.setContent{
+                      CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density,scale),LocalLayoutDirection provides dir){
+                          SuiteWeek(List(8){"R$it"},List(7){"D$it"},"R","-","+"){row,col,bounds->
+                              Text("$row-$col",bounds.testTag("slot-$row-$col"))
                           }
                       }
-                      for(i in 0 until 18){
-                          compose.runOnIdle{suiteLanguage=languages[i%3]; mode=i}
-                          compose.waitForIdle()
-                          compose.onNodeWithTag("tap").performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
-                          compose.onNodeWithTag("night-reading").performScrollTo()
-                              .assertIsDisplayed().assertTextContains(key[i%3],substring=true)
-                          val a=compose.onNodeWithTag("a").getUnclippedBoundsInRoot()
-                          val b=compose.onNodeWithTag("b").getUnclippedBoundsInRoot()
-                          Assert.assertTrue(a.right<=b.left || b.right<=a.left || a.bottom<=b.top)
-                          if(i>=12)compose.onNodeWithTag("night-map").assertDoesNotExist()
-                      }
-                      compose.runOnIdle{Assert.assertEquals(18,events)}
-                  }finally{suiteLanguage=initial}
-              }
-          
-              @Test fun noCallbackForDisabledEntry(){
-                  var invocations=0
-                  compose.setContent{
-                      Column(Modifier.fillMaxSize().safeDrawingPadding()){
-                          LedgerAction({invocations++},Modifier.testTag("disabled"),false){Text("0")}
-                          LedgerEntry(Modifier.testTag("data")){Text("1")}
-                      }
                   }
-                  compose.onNodeWithTag("disabled").assertIsNotEnabled().performTouchInput{click()}
-                  compose.onNodeWithTag("data").assertHasNoClickAction()
-                  compose.runOnIdle{Assert.assertEquals(0,invocations)}
               }
+              private fun bounds(key:String)=ui.onNodeWithTag(key).getUnclippedBoundsInRoot()
+              private fun verify(dir:LayoutDirection){
+                  setup(dir,1f)
+                  val first=bounds("week-date-0")
+                  val room=bounds("week-room-0")
+                  fun dump(){
+                      for(key in listOf("slot-7-6","week-date-6","week-room-7","week-rooms","week-nights"))
+                          println("GEOMETRY "+key+" "+bounds(key))
+                  }
+                  dump()
+                  val target=ui.onNodeWithTag("slot-7-6")
+                  target.performScrollTo()
+                  ui.waitForIdle()
+                  dump()
+                  target.assertIsDisplayed()
+                  ui.waitForIdle()
+                  ui.onNodeWithTag("week-room-7").assertIsDisplayed()
+                  ui.onNodeWithTag("week-date-6").assertIsDisplayed()
+                  val last=bounds("slot-7-6")
+                  val date=bounds("week-date-6")
+                  val fixed=bounds("week-room-7")
+                  Assert.assertEquals(first.top.value,date.top.value,1f)
+                  Assert.assertEquals(last.left.value,date.left.value,1.5f)
+                  Assert.assertEquals(room.left.value,fixed.left.value,1f)
+                  Assert.assertEquals((last.top.value+last.bottom.value)/2,(fixed.top.value+fixed.bottom.value)/2,2f)
+              }
+              @Test fun leftToRight(){verify(LayoutDirection.Ltr)}
+              @Test fun rightToLeft(){verify(LayoutDirection.Rtl)}
           }
           EOF
-          ../gradle-9.9.4/bin/gradle --no-daemon assembleDebugAndroidTest
-          timeout 120 adb -e wait-for-device
-          for i in {1..80}; do if [[ $(adb -e shell getprop sys.boot_completed | tr -d '\r') = 1 ]]; then break; fi; sleep 2; done
-          test "$(adb -e shell getprop ro.build.version.sdk | tr -d '\r')" = "$API"
-          adb -e shell input keyevent 82
-          adb -e shell wm dismiss-keyguard || true
-          apk=$(find build/outputs/apk/androidTest -name '*.apk' -print -quit)
-          test -n "$apk"
-          adb -e install -t "$apk"
-          adb -e shell am instrument -w -r org.example.preview.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/report.txt"
-          grep -F 'OK (2 tests)' "$RUNNER_TEMP/report.txt"
+          ../gradle-9.9.4/bin/gradle --no-daemon testDebugUnitTest
