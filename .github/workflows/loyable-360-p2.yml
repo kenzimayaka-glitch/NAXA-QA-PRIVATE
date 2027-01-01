@@ -1,4 +1,4 @@
-name: Loyable Android 360 - Public revision check
+name: Loyable Android 360 - Synthetic multi-module compile
 on:
   push:
     branches: ['qa/loyable-360-p2-dffc0a0a']
@@ -8,24 +8,175 @@ jobs:
   check:
     if: github.repository == 'kenzimayaka-glitch/NAXA-QA-PRIVATE' && github.event.repository.private == false && github.run_attempt == 1 && github.ref == 'refs/heads/qa/loyable-360-p2-dffc0a0a'
     runs-on: ubuntu-24.04
-    timeout-minutes: 6
+    timeout-minutes: 15
     steps:
-      - name: Public revision check
+      - name: Synthetic multi-module compile
         shell: bash
         run: |
           set -euo pipefail
           work=$(mktemp -d)
           trap 'rm -rf "$work"' EXIT
           cd "$work"
-          root=https://raw.githubusercontent.com/audreymendomo23-netizen/FAMILLE-NAXA/dffc0a0a33bbd8b93552da101f80d61fd2ca964c/apps/android
-          ok=1
-          for p in loyable/src/main/java/cm/naxa/loyable/LivingDesignSystem.kt loyable/build.gradle.kts loyable-navigation3/settings.gradle.kts loyable/src/main/AndroidManifest.xml; do
-            status=$(curl -q -sSI --max-time 20 -o /dev/null -w '%{http_code}' "$root/$p")
-            printf '%s %s\n' "${p##*/}" "$status"
-            if [ "$status" != 200 ]; then ok=0; fi
-          done
-          if [ "$ok" = 0 ]; then echo 'Anonymous access not established'; exit 1; fi
-          curl -q -fsS --max-time 20 "$root/loyable/src/main/java/cm/naxa/loyable/LivingDesignSystem.kt" -o presentation.kt
-          test "$(wc -c < presentation.kt)" = '12165'
-          test "$(git hash-object presentation.kt)" = '8f27e16b73a58291419e4cdaab1b54f653a65199'
-          echo 'Presentation blob matches source revision'
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          sdkmanager 'platforms;android-37.2' 'build-tools;37.0.0' > sdk.log
+          url=https://services.gradle.org/distributions/gradle-9.9.4-bin.zip
+          curl --retry 2 -fsSL "$url" -o g.zip
+          printf '%s  g.zip\n' "$(curl -fsSL "$url.sha256")" | sha256sum -c -
+          unzip -q g.zip
+          mkdir -p srcbase testlib mobile/src/{main,nav3/java,nav3AndroidTest/java}
+          printf '<manifest />' >srcbase/AndroidManifest.xml
+          printf '<manifest />' >mobile/src/main/AndroidManifest.xml
+          printf 'package sample\nobject Piece {const val number=9}\n' >srcbase/Piece.kt
+          cat >settings.gradle.kts <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories { google(); mavenCentral() } }
+          rootProject.name="NeutralAndroid"
+          include(":testlib",":mobile")
+          EOF
+          cat >gradle.properties <<'EOF'
+          android.useAndroidX=true
+          org.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8
+          EOF
+          cat >build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application") version "9.7.0-alpha03" apply false
+              id("com.android.library") version "9.7.0-alpha03" apply false
+              id("com.android.legacy-kapt") version "9.7.0-alpha03" apply false
+              id("org.jetbrains.kotlin.android") version "2.5.20-Beta1" apply false
+              id("org.jetbrains.kotlin.plugin.compose") version "2.5.20-Beta1" apply false
+              id("org.jetbrains.kotlin.plugin.serialization") version "2.5.20-Beta1" apply false
+          }
+          subprojects {
+              plugins.withId("com.android.application") {
+                  extensions.configure<com.android.build.api.dsl.ApplicationExtension> {
+                      compileSdk { version=release(37) { minorApiLevel=2 } }
+                      sourceSets.getByName("main").kotlin.srcDir("src/nav3/java")
+                      sourceSets.getByName("androidTest").kotlin.srcDir("src/nav3AndroidTest/java")
+                  }
+              }
+          }
+          EOF
+          cat >testlib/build.gradle.kts <<'EOF'
+          plugins { id("com.android.library") }
+          android {
+              namespace="demo.lib"
+              compileSdk { version=release(37) { minorApiLevel=2 } }
+              defaultConfig { minSdk=26 }
+              compileOptions { sourceCompatibility=JavaVersion.VERSION_17; targetCompatibility=JavaVersion.VERSION_17 }
+              sourceSets.getByName("main") {
+                  manifest.srcFile("../srcbase/AndroidManifest.xml")
+                  kotlin.srcDir("../srcbase")
+                  java.srcDir("../srcbase")
+              }
+          }
+          dependencies {
+              implementation("androidx.core:core-ktx:1.15.0")
+              implementation("androidx.work:work-runtime-ktx:2.9.1")
+              implementation("androidx.fragment:fragment-ktx:1.8.5")
+              implementation("androidx.biometric:biometric:1.1.0")
+              implementation("androidx.security:security-crypto:1.1.0-alpha06")
+          }
+          EOF
+          cat >mobile/build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.plugin.compose")
+          }
+          val previewBuild=rootProject.name=="NeutralAndroid"
+          if(previewBuild){
+              apply(plugin="com.android.legacy-kapt")
+              apply(plugin="org.jetbrains.kotlin.plugin.serialization")
+          }else{
+              apply(plugin="org.jetbrains.kotlin.android")
+              apply(plugin="org.jetbrains.kotlin.kapt")
+              tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+                  compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+              }
+          }
+          android {
+              namespace="demo.neutral"
+              if(!previewBuild) compileSdk=35
+              defaultConfig { minSdk=26; targetSdk=35; testInstrumentationRunner="androidx.test.runner.AndroidJUnitRunner" }
+              compileOptions { sourceCompatibility=JavaVersion.VERSION_17; targetCompatibility=JavaVersion.VERSION_17 }
+              buildFeatures { compose=true; buildConfig=true }
+          }
+          dependencies {
+              implementation(project(":testlib"))
+              implementation(platform("androidx.compose:compose-bom-alpha:2026.12.01"))
+              androidTestImplementation(platform("androidx.compose:compose-bom-alpha:2026.12.01"))
+              implementation("androidx.activity:activity-compose:1.14.0-alpha03")
+              implementation("androidx.navigation3:navigation3-runtime:1.3.0-alpha07")
+              implementation("androidx.navigation3:navigation3-ui:1.3.0-alpha07")
+              implementation("androidx.compose.material3:material3:1.6.0-alpha03")
+              implementation("androidx.compose.foundation:foundation:1.14.0-alpha03")
+              implementation("androidx.compose.ui:ui:1.14.0-alpha03")
+              implementation("androidx.compose.runtime:runtime:1.14.0-alpha03")
+              implementation("androidx.compose.animation:animation:1.14.0-alpha03")
+              implementation("androidx.compose.animation:animation-graphics:1.14.0-alpha03")
+              implementation("androidx.compose.animation:animation-core:1.14.0-alpha03")
+              implementation("androidx.room:room-runtime:2.8.5")
+              implementation("androidx.room:room-ktx:2.8.5")
+              add("kapt","androidx.room:room-compiler:2.8.5")
+              implementation("org.jetbrains.kotlinx:kotlinx-serialization-core:1.13.0")
+              implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+              implementation("com.google.zxing:core:3.5.3")
+              implementation("com.google.android.gms:play-services-auth:22.0.0")
+              implementation("io.github.webrtc-sdk:android:150.7871.08")
+              implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
+              implementation("com.google.firebase:firebase-messaging")
+              listOf("media3-exoplayer","media3-exoplayer-hls","media3-ui").forEach { implementation("androidx.media3:$it:1.5.1") }
+              listOf("camera-camera2","camera-lifecycle","camera-view").forEach { implementation("androidx.camera:$it:1.4.2") }
+              androidTestImplementation("androidx.compose.ui:ui-test-junit4:1.14.0-alpha03")
+              debugImplementation("androidx.compose.ui:ui-test-manifest:1.14.0-alpha03")
+              androidTestImplementation("androidx.test.ext:junit:1.2.1")
+              androidTestImplementation("androidx.test:runner:1.6.2")
+              androidTestImplementation("androidx.test:core:1.6.1")
+              androidTestImplementation("androidx.test.espresso:espresso-core:3.6.1")
+          }
+          EOF
+          cat >mobile/src/nav3/java/Probe.kt <<'EOF'
+          package sample
+          import androidx.compose.animation.*
+          import androidx.compose.runtime.*
+          import androidx.compose.material3.*
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.semantics.*
+          import androidx.compose.ui.text.AnnotatedString
+          import androidx.navigation3.runtime.*
+          import androidx.navigation3.ui.NavDisplay
+          import kotlinx.serialization.Serializable
+          import androidx.room.*
+          @Serializable data class Page(val index:Int):NavKey
+          @Entity data class Fruit(@PrimaryKey val id:Int)
+          @Database(entities=[Fruit::class], version=1, exportSchema=false)
+          abstract class FruitDB:RoomDatabase()
+          @Composable fun Example(enabled:Boolean){
+              val demo=remember{listOf(Page(Piece.number),Page(12))}
+              NavDisplay(backStack=demo,onBack={},
+                  predictivePopTransformSpec={update->
+                      MutableContentTransform {
+                          initialContentTransform { scale=1f; alpha=if(enabled)1f-update().progress else 1f }
+                          targetContentTransform { alpha=if(enabled)update().progress else 0f }
+                      }
+                  },entryProvider={k->
+                      NavEntry(k,contentKey=k.index){
+                          Text("sample",Modifier.clearAndSetSemantics { text=AnnotatedString("sample") })
+                      }
+                  })
+          }
+          EOF
+          cat >mobile/src/nav3AndroidTest/java/ProbeTest.kt <<'EOF'
+          package sample
+          import org.junit.Test
+          import androidx.compose.ui.test.*
+          import androidx.compose.ui.test.junit4.createComposeRule
+          class ProbeTest {
+           @get:org.junit.Rule val ui=createComposeRule()
+           @Test fun demo(){ ui.setContent{Example(false)}; ui.onNodeWithText("sample").assertExists() }
+          }
+          EOF
+          ./gradle-9.9.4/bin/gradle --no-daemon --max-workers=2 --console=plain :mobile:compileReleaseKotlin :mobile:compileDebugAndroidTestKotlin >log 2>&1 || { tail -95 log; exit 1; }
+          grep -E 'BUILD SUCCESSFUL|:mobile:compile(ReleaseKotlin|DebugAndroidTestKotlin)' log
+          find mobile/build -name 'ProbeKt.class' -o -name 'ProbeTest.class' -o -name 'FruitDB_Impl.class' | sort
+          for target in ProbeKt ProbeTest FruitDB_Impl; do test -n "$(find mobile/build -name "$target.class" -print -quit)"; done
