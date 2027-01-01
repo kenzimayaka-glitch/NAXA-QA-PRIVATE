@@ -1,24 +1,148 @@
-name: BootiK · Android UI provenance
+name: BootiK · Neutral component interactions
 on:
   push:
     branches: ['qa/bootik-alpha07-ui-p2-3c46a79f']
     paths: ['.github/workflows/bootik-alpha07-p2.yml']
-permissions: {}
+permissions:
+  contents: read
 jobs:
-  verify:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 3
+  public-components:
     if: github.repository == 'kenzimayaka-glitch/NAXA-QA-PRIVATE' && github.event.repository.private == false && github.actor == 'kenzimayaka-glitch'
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [26,35]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      API: ${{ matrix.api }}
+      ANDROID_SERIAL: emulator-5554
+      ANDROID_I_WANT_MY_TCG: 'yes'
     steps:
-      - name: Anonymous read of the synthetic instrumentation file only
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 807ffe33fabc2fcbd80d42c99fbf39999424b0aa
+          persist-credentials: false
+          sparse-checkout: |
+            dialogs
+            sample
+      - name: Check neutral public inputs and select applicable cases
         run: |
           set -eu
-          p=$(mktemp)
-          trap 'rm -f "$p"' EXIT
-          status=$(curl -q --proto '=https' --max-time 40 --silent --show-error --output "$p" --write-out '%{http_code}' 'https://raw.githubusercontent.com/audreymendomo23-netizen/FAMILLE-NAXA/3c46a79f715c4ff4551f5b3b7e30198fb4c1798d/apps/android/bootik/src/androidTest/java/cm/naxa/bootik/Alpha07InteractionTest.kt')
-          echo "ANONYMOUS_HTTP=$status"
-          [ "$status" = 200 ] || exit 1
-          blob=$(git hash-object "$p")
-          test "$blob" = 'c47a9f2f5d7ed69b6db7d3690556538dc82dfcbf'
-          echo "PUBLIC_TEST_BLOB=$blob"
-          sha256sum "$p" | cut -c1-64
+          test "$(git rev-parse HEAD)" = 807ffe33fabc2fcbd80d42c99fbf39999424b0aa
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib, json
+          for root,ids in [('dialogs','selection fleetBtn fleetDialog gas showcaseData showcaseValid showcase qrAction qrPrompt qrDialog partnerChoice partners offers balances withdraw switching receipt signature unsigned signBtn endPreview discard pickers offerPicker stockPicker consent'),('sample','app launch installed fr en ar')]:
+              specs=json.loads(Path(root,'origin.json').read_text())['components']
+              for key in ids.split():
+                  rec=specs[key]
+                  start=rec['line']-1
+                  lines=Path(root,rec['file']).read_bytes().splitlines(True)
+                  sub=b''.join(lines[start:start+rec['last']-rec['first']+1])
+                  assert hashlib.sha256(sub).hexdigest()==rec['sha256'], key
+                  print('SAMPLE_SLICE', key, rec['sha256'])
+          prefix='app/src/androidTest/java/'
+          original=Path('sample',prefix,'OverlayJourney18Test.kt').read_text()
+          Path('dialogs',prefix,'LabelCheck.kt').write_text(original[:original.index('    private val epoch')].replace('class OverlayJourney18Test','class LabelCheck')+'}\n')
+          p=Path('dialogs',prefix,'ModalSamples.kt')
+          s=p.read_text()
+          s=s.replace('androidx.compose.material3.MaterialTheme{','''val enlarged=sdk==35
+                      val density=LocalDensity.current
+                      val colors=if(enlarged)androidx.compose.material3.darkColorScheme() else androidx.compose.material3.lightColorScheme()
+                      androidx.compose.material3.MaterialTheme(colorScheme=colors){
+                      CompositionLocalProvider(LocalDensity provides Density(density.density, if(enlarged)2f else 1f), LocalLayoutDirection provides (if(enlarged)LayoutDirection.Rtl else LayoutDirection.Ltr)){''')
+          s=s.replace('content()','content()\n                    }',1)
+          p.write_text(s)
+          PY
+          cp sample/app/src/main/AndroidManifest.xml dialogs/app/src/main/
+          cp -R sample/app/src/main/res dialogs/app/src/main/
+          if grep -i 'uses-permission' dialogs/app/src/main/AndroidManifest.xml; then exit 1; fi
+          cat > dialogs/app/build.gradle.kts <<'END'
+          plugins {
+           id("com.android.application") version "9.7.0-alpha03"
+           id("org.jetbrains.kotlin.plugin.compose") version "2.5.20-Beta1"
+          }
+          android {
+           namespace="cm.naxa.bootik"
+           compileSdk { version=release(37) { minorApiLevel=2 } }
+           defaultConfig {
+            applicationId="cm.naxa.bootik"
+            minSdk=26
+            targetSdk=35
+            testInstrumentationRunner="androidx.test.runner.AndroidJUnitRunner"
+           }
+           compileOptions { sourceCompatibility=JavaVersion.VERSION_17;targetCompatibility=JavaVersion.VERSION_17 }
+           buildFeatures { compose=true }
+          }
+          dependencies {
+           implementation(platform("androidx.compose:compose-bom-alpha:2026.12.01"))
+           implementation("androidx.activity:activity-compose:1.14.0-alpha03")
+           implementation("androidx.compose.ui:ui:1.14.0-alpha03")
+           implementation("androidx.compose.foundation:foundation:1.14.0-alpha03")
+           implementation("androidx.compose.animation:animation:1.14.0-alpha03")
+           implementation("androidx.compose.material3:material3:1.6.0-alpha03")
+           implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+           androidTestImplementation(platform("androidx.compose:compose-bom-alpha:2026.12.01"))
+           androidTestImplementation("androidx.test.ext:junit:1.4.0-alpha04")
+           androidTestImplementation("androidx.test:runner:1.8.0-alpha04")
+           androidTestImplementation("androidx.compose.ui:ui-test-junit4:1.14.0-alpha03")
+           debugImplementation("androidx.compose.ui:ui-test-manifest:1.14.0-alpha03")
+          }
+          END
+      - name: SDK, dependencies and virtual device
+        run: |
+          set -eu
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          arch=x86_64
+          if [ "$API" = 26 ]; then arch=x86; fi
+          image="system-images;android-$API;default;$arch"
+          sdkmanager --install --channel=3 "platforms;android-37.2" "build-tools;37.0.0" "emulator" "$image" >/tmp/sdk.out 2>&1 || { tail -c 450 /tmp/sdk.out; exit 1; }
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/bootik-virtual"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd -n sandbox -k "$image" --device pixel_2 --path "$ANDROID_AVD_HOME/sandbox.avd" >/tmp/create.txt 2>&1 || { tail -c 400 /tmp/create.txt; exit 1; }
+          sed -i -e 's/^hw.lcd.width *=.*/hw.lcd.width=600/' -e 's/^hw.lcd.height *=.*/hw.lcd.height=1180/' -e 's/^hw.lcd.density *=.*/hw.lcd.density=216/' "$ANDROID_AVD_HOME/sandbox.avd/config.ini"
+          adb start-server
+          flags=()
+          if ! test -w /dev/kvm || ! test -r /dev/kvm; then flags+=(-accel off); echo 'TCG'; else echo 'KVM'; fi
+          nohup "$ANDROID_HOME/emulator/emulator" -avd sandbox -memory 2048 -cores 2 -no-window -no-audio -no-snapshot -no-boot-anim -no-metrics -gpu swiftshader -feature -Vulkan -camera-front none -camera-back none "${flags[@]}" >/tmp/emu.txt 2>&1 </dev/null &
+          echo $! >/tmp/emu.pid
+          url=https://services.gradle.org/distributions/gradle-9.9.4-bin.zip
+          curl --retry 2 -fsSL "$url" -o /tmp/dist.zip
+          echo "$(curl -fsSL "$url.sha256")  /tmp/dist.zip" | sha256sum --check
+          unzip -q /tmp/dist.zip -d /tmp
+      - name: Build the neutral component lab
+        working-directory: dialogs
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          /tmp/gradle-9.9.4/bin/gradle --no-daemon --max-workers=2 :app:assembleDebug :app:assembleDebugAndroidTest >/tmp/build.txt 2>&1 || { grep -E '(^e: |^> |^FAILURE|^Execution failed|[.]kt[s]?:|^Android resource|^ERROR|^  > )' /tmp/build.txt | tail -24 | cut -c1-190; exit 1; }
+          sha256sum app/build/outputs/apk/{debug/*.apk,androidTest/debug/*.apk}
+      - name: Public UI interactions, no real service
+        working-directory: dialogs
+        run: |
+          set -eu
+          for i in {1..250}; do
+            kill -0 "$(cat /tmp/emu.pid)" || { grep -Ei 'PANIC|ERROR|fatal' /tmp/emu.txt|tail -6; exit 1; }
+            [ "$(timeout 5s adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break
+            sleep 3
+          done
+          test "$(timeout 15s adb shell getprop ro.build.version.sdk | tr -d '\r')" = "$API"
+          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+          echo "EMULATOR_READY=$API"
+          adb shell input keyevent 82
+          adb shell settings put system screen_off_timeout 1700000
+          adb install -t app/build/outputs/apk/debug/app-debug.apk
+          adb install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          for pkg in cm.naxa.bootik cm.naxa.bootik.test; do
+            timeout 150s adb shell cmd package compile -f -m speed "$pkg" | grep -E 'Success|Failure' || echo 'AOT unconfirmed'
+          done
+          cases=(issue partner contracts receipt)
+          if [ "$API" = 35 ]; then cases+=(discard gas showcase); fi
+          args="cm.naxa.bootik.LabelCheck#installedName"
+          for c in "${cases[@]}"; do args="$args,cm.naxa.bootik.ModalSamples#$c"; done
+          timeout 680s adb shell am instrument -w -r -e class "$args" cm.naxa.bootik.test/androidx.test.runner.AndroidJUnitRunner > /tmp/result.txt || true
+          grep -E '(^INSTRUMENTATION_STATUS: (test|class)=|^INSTRUMENTATION_STATUS_CODE:|^INSTRUMENTATION_CODE:|^OK |AssertionError|Exception|FAILURES|Tests run|Process crashed|^INSTRUMENTATION_FAILED)' /tmp/result.txt | cut -c1-170 | tail -85
+          grep -Fq "OK ($(( ${#cases[@]} + 1 )) tests)" /tmp/result.txt
+      - name: Stop disposable device
+        if: always()
+        run: timeout 10s adb emu kill || true
