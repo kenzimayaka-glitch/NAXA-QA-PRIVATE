@@ -1,0 +1,24 @@
+name: BootiK · Android UI provenance
+on:
+  push:
+    branches: ['qa/bootik-alpha07-ui-p2-3c46a79f']
+    paths: ['.github/workflows/bootik-alpha07-p2.yml']
+permissions: {}
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    if: github.repository == 'kenzimayaka-glitch/NAXA-QA-PRIVATE' && github.event.repository.private == false && github.actor == 'kenzimayaka-glitch'
+    steps:
+      - name: Anonymous read of the synthetic instrumentation file only
+        run: |
+          set -eu
+          p=$(mktemp)
+          trap 'rm -f "$p"' EXIT
+          status=$(curl -q --proto '=https' --max-time 40 --silent --show-error --output "$p" --write-out '%{http_code}' 'https://raw.githubusercontent.com/audreymendomo23-netizen/FAMILLE-NAXA/3c46a79f715c4ff4551f5b3b7e30198fb4c1798d/apps/android/bootik/src/androidTest/java/cm/naxa/bootik/Alpha07InteractionTest.kt')
+          echo "ANONYMOUS_HTTP=$status"
+          [ "$status" = 200 ] || exit 1
+          blob=$(git hash-object "$p")
+          test "$blob" = 'c47a9f2f5d7ed69b6db7d3690556538dc82dfcbf'
+          echo "PUBLIC_TEST_BLOB=$blob"
+          sha256sum "$p" | cut -c1-64
