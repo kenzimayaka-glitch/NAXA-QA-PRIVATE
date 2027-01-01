@@ -97,7 +97,9 @@ jobs:
           arch=x86_64
           if [ "$API" = 26 ]; then arch=x86; fi
           image="system-images;android-$API;default;$arch"
-          sdkmanager --install --channel=3 "platforms;android-37.2" "build-tools;37.0.0" "emulator" "$image" >/tmp/sdk.out 2>&1 || { tail -c 450 /tmp/sdk.out; exit 1; }
+          sdkmanager --install --channel=3 "platforms;android-37.2" "build-tools;37.0.0" >/tmp/sdk.out 2>&1 || { tail -c 450 /tmp/sdk.out; exit 1; }
+          sdkmanager --install "emulator" "$image" >/tmp/stable.out 2>&1 || { tail -c 550 /tmp/stable.out; exit 1; }
+          test -e "$ANDROID_HOME/system-images/android-$API/default/$arch/system.img" || { tail -c 500 /tmp/stable.out; exit 1; }
           export ANDROID_AVD_HOME="$RUNNER_TEMP/bootik-virtual"
           mkdir -p "$ANDROID_AVD_HOME"
           echo no | avdmanager create avd -n sandbox -k "$image" --device pixel_2 --path "$ANDROID_AVD_HOME/sandbox.avd" >/tmp/create.txt 2>&1 || { tail -c 400 /tmp/create.txt; exit 1; }
@@ -145,4 +147,4 @@ jobs:
           grep -Fq "OK ($(( ${#cases[@]} + 1 )) tests)" /tmp/result.txt
       - name: Stop disposable device
         if: always()
-        run: timeout 10s adb emu kill || true
+        run: timeout 10s "$ANDROID_HOME/platform-tools/adb" emu kill || true
