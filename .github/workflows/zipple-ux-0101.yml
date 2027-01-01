@@ -1,4 +1,4 @@
-name: ZippLe UI • Compilation isolée des images libres du catalogue avec libvips
+name: ZippLe UI • Carte et atelier, sélection, correction, interruption et retrait d’une fiche
 on:
   push:
     branches: ['qa/zipple-ux-0101']
@@ -17,133 +17,604 @@ jobs:
           work=$(mktemp -d)
           trap 'rm -rf "$work"' EXIT
           cd "$work"
-          npm install --ignore-scripts --no-fund --no-audit --silent sharp@0.34.5
-          node -e 'let s=require("sharp");console.log(s.versions.sharp,s.versions.vips,s.versions.webp)'
-          cat > prepare.py <<'PY'
-          """Compile a locked set of Commons photos into the Android asset directory.
-          This is an offline app resource. No address, credential or downloader is added to Android.
-          """
-          import hashlib
-          import json
-          import os
-          import re
-          import subprocess
-          import sys
-          import time
-          import urllib.error
-          import urllib.parse
-          import urllib.request
-          from pathlib import Path
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          sdkmanager 'platforms;android-37.2' 'build-tools;37.0.0' >sdk.log 2>&1 || { tail -c 400 sdk.log; exit 1; }
+          test -s "$ANDROID_HOME/platforms/android-37.2/android.jar"
+          curl -fsSL https://services.gradle.org/distributions/gradle-9.9.4-bin.zip -o g.zip
+          curl -fsSL https://services.gradle.org/distributions/gradle-9.9.4-bin.zip.sha256 -o g.sha
+          echo "$(cat g.sha)  g.zip" | sha256sum -c -
+          sha256sum g.zip
+          unzip -q g.zip
+          export PATH="$work/gradle-9.9.4/bin:$PATH"
+          cat > settings.gradle.kts <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = "ZippLe"
+          EOF
+          printf 'android.useAndroidX=true\norg.gradle.jvmargs=-Xmx3800m\nkotlin.compiler.execution.strategy=in-process\n' >gradle.properties
+          cat >build.gradle.kts <<'ENDGRADLE'
+          plugins {
+              id("com.android.application") version "9.7.0-alpha03"
+              id("org.jetbrains.kotlin.plugin.compose") version "2.5.20-Beta1"
+              id("org.jetbrains.kotlin.plugin.serialization") version "2.5.20-Beta1"
+              id("com.google.devtools.ksp") version "2.3.16"
+          }
+          android {
+              namespace = "cm.naxa.zipple"
+              compileSdk { version = release(37) { minorApiLevel = 2 } }
+              defaultConfig {
+                  applicationId = "cm.naxa.zipple"
+                  minSdk = 26
+                  targetSdk = 35
+                  versionCode = 13
+                  versionName = "1.0.7"
+                  testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+              }
+              testOptions {
+                  unitTests.isIncludeAndroidResources = true
+                  unitTests.all { t ->
+                      t.javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
+                      t.maxHeapSize="2800m"
+                      t.systemProperty("robolectric.dependency.repo.url","https://repo.maven.apache.org/maven2")
+                  }
+              }
+              buildFeatures { compose = true; buildConfig = true }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+          }
+          dependencies {
+              testImplementation("junit:junit:4.13.2")
+              testImplementation("org.robolectric:robolectric:4.16.1")
+              testImplementation("androidx.compose.ui:ui-test-junit4:1.14.0-alpha03")
+              testImplementation("androidx.test.ext:junit:1.4.0-alpha04")
+              testImplementation("androidx.test:core:1.8.0-alpha04")
+              testImplementation("androidx.test.espresso:espresso-core:3.8.0-alpha04")
+              androidTestImplementation("androidx.compose.ui:ui-test-junit4:1.14.0-alpha03")
+              androidTestImplementation("androidx.test.ext:junit:1.4.0-alpha04")
+              androidTestImplementation("androidx.test:runner:1.8.0-alpha04")
+              debugImplementation("androidx.compose.ui:ui-test-manifest:1.14.0-alpha03")
+              constraints {
+                  // Keep transitive Android dependencies aligned without introducing any unused module.
+                  implementation("androidx.core:core:1.20.0")
+                  implementation("androidx.core:core-ktx:1.20.0")
+                  implementation("androidx.window:window:1.6.0-alpha06")
+                  implementation("androidx.window:window-core:1.6.0-alpha06")
+                  implementation("androidx.tracing:tracing:2.1.0-alpha02")
+                  androidTestImplementation("androidx.test:core:1.8.0-alpha04")
+                  androidTestImplementation("androidx.test:rules:1.8.0-alpha04")
+                  androidTestImplementation("androidx.test.espresso:espresso-core:3.8.0-alpha04")
+              }
+              implementation(platform("androidx.compose:compose-bom-alpha:2026.12.00"))
+              listOf("ui:ui","foundation:foundation","animation:animation","animation:animation-core","animation:animation-graphics","runtime:runtime-saveable").forEach {
+                  implementation("androidx.compose.$it:1.14.0-alpha03")
+              }
+              implementation("androidx.navigation3:navigation3-runtime:1.3.0-alpha07")
+              implementation("androidx.navigation3:navigation3-ui:1.3.0-alpha07")
+              implementation("androidx.compose.material3:material3:1.6.0-alpha03")
+              implementation("androidx.compose.material3.adaptive:adaptive:1.4.0-alpha03")
+              implementation("androidx.activity:activity-compose:1.14.0-alpha03")
+              implementation("androidx.lifecycle:lifecycle-runtime-compose:2.12.0-rc01")
+              implementation("androidx.savedstate:savedstate:1.6.0-rc01")
+              implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+              implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
+              implementation("androidx.room:room-runtime:2.8.5")
+              ksp("androidx.room:room-compiler:2.8.5")
+              implementation("androidx.work:work-runtime-ktx:2.12.0")
+              implementation("androidx.fragment:fragment-ktx:1.9.2")
+              implementation("com.google.zxing:core:3.5.3")
+              implementation("com.google.mlkit:text-recognition:16.0.1")
+              implementation("com.google.android.gms:play-services-auth:22.0.0")
+              implementation("com.google.firebase:firebase-messaging:24.1.2")
+          }
+          tasks.register("resolvedUi") {
+              val dep = configurations.named("releaseRuntimeClasspath").map { it.incoming.resolutionResult.allComponents.map { c -> c.id.displayName } }
+              doLast { dep.get().sorted().filter { it.startsWith("androidx.") || it.startsWith("org.jetbrains.kotlin") }.forEach { println("UI_MODULE " + it) } }
+          }
+          tasks.register("resolvedBanc") {
+              val dep = configurations.named("debugAndroidTestRuntimeClasspath").map { it.incoming.resolutionResult.allComponents.map { c -> c.id.displayName } }
+              doLast { dep.get().sorted().filter { it.startsWith("androidx.test") }.forEach { println("TEST_MODULE " + it) } }
+          }
+          ENDGRADLE
+          mkdir -p src/main/java
+          echo '<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application android:label="UI" android:allowBackup="false"/></manifest>' > src/main/AndroidManifest.xml
+          cat >src/main/java/ZippleEdition.kt <<'KT'
+          package cm.naxa.zipple
           
+          import android.animation.ValueAnimator
+          import androidx.compose.animation.core.animateFloatAsState
+          import androidx.compose.animation.core.tween
+          import androidx.compose.foundation.*
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.foundation.selection.selectable
+          import androidx.compose.foundation.selection.selectableGroup
+          import androidx.compose.foundation.shape.RoundedCornerShape
+          import androidx.compose.material3.*
+          import androidx.compose.runtime.*
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.draw.clip
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.platform.LocalDensity
+          import androidx.compose.ui.platform.testTag
+          import androidx.compose.ui.semantics.*
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.text.style.TextAlign
+          import androidx.compose.ui.unit.*
           
-          class NoRedirect(urllib.request.HTTPRedirectHandler):
-              def redirect_request(self, *args, **kwargs):
-                  return None
+          internal val mandarin = Color(0xFFF56202)
           
+          @Composable internal fun editionMotion() = ValueAnimator.areAnimatorsEnabled() &&
+              (androidx.compose.ui.platform.LocalContext.current.getSystemService(android.content.Context.ACCESSIBILITY_SERVICE) as? android.view.accessibility.AccessibilityManager)?.isTouchExplorationEnabled != true
           
-          def original(filename):
-              if "/" in filename or "\\" in filename or not filename.lower().endswith((".jpg", ".jpeg", ".png")):
-                  raise ValueError("File type")
-              title = filename.replace(" ", "_")
-              # Commons uses the first two hex characters of the file name's MD5 in its storage path.
-              prefix = hashlib.md5(title.encode(), usedforsecurity=False).hexdigest()
-              url = ("https://upload.wikimedia.org/wikipedia/commons/" + prefix[0] + "/" +
-                     prefix[:2] + "/" + urllib.parse.quote(title, safe="(),'-._~"))
-              request = urllib.request.Request(url, headers={
-                  "User-Agent": "ZippLe-public-asset-check/1.0 (https://github.com/kenzimayaka-glitch/NAXA-QA-PRIVATE)"})
-              with urllib.request.build_opener(NoRedirect).open(request, timeout=35) as response:
-                  if response.geturl() != url:
-                      raise ValueError("Origin")
-                  data = response.read(24 * 1024 * 1024 + 1)
-              if len(data) > 24 * 1024 * 1024:
-                  raise ValueError("Source size")
-              return data
+          internal data class EditionTab(
+              val key:String, val label:String, val short:String = label, val enabled:Boolean = true
+          )
           
+          /** Selection and the service shortcut are two independent signals. At large type
+           * keep the type scale and reveal the selected destination without clipping it. */
+          @Composable internal fun EditionDock(
+              tabs: List<EditionTab>, current:String, tag:String,
+              icon:@Composable (String,Boolean)->Unit, choose:(String)->Unit
+          ) {
+              if(tabs.isEmpty()) return
+              val density = LocalDensity.current
+              val motion = editionMotion()
+              val scroll = rememberScrollState()
+              val ink = MaterialTheme.colorScheme.onSurface
+              Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)) {
+                  HorizontalDivider()
+                  BoxWithConstraints(Modifier.fillMaxWidth()) {
+                      val slot = maxOf(maxWidth / tabs.size, 66.dp * density.fontScale.coerceAtLeast(1f))
+                      val selected = tabs.indexOfFirst { it.key==current }
+                      val left = with(density){ (slot * selected - (maxWidth-slot)/2).roundToPx().coerceAtLeast(0) }
+                      LaunchedEffect(selected,left,scroll.maxValue) {
+                          if(selected>=0 && scroll.maxValue>0 && scroll.maxValue<Int.MAX_VALUE) {
+                              if(motion)scroll.animateScrollTo(left.coerceAtMost(scroll.maxValue))
+                              else scroll.scrollTo(left.coerceAtMost(scroll.maxValue))
+                          }
+                      }
+                      Row(Modifier.fillMaxWidth().horizontalScroll(scroll).selectableGroup()) {
+                          tabs.forEachIndexed { index, tab ->
+                              key(tab.key) {
+                                  val active = tab.key==current
+                                  val hero = index==2 && tabs.size==5
+                                  val extent by animateFloatAsState(if(active)1f else 0f,
+                                      animationSpec=tween(if(motion)175 else 0),label="destination")
+                                  Column(
+                                      Modifier.width(slot).heightIn(min=60.dp).testTag(tag+tab.key)
+                                          .selectable(active,enabled=tab.enabled,role=Role.Tab){
+                                              if(tab.enabled)choose(tab.key)
+                                          }.semantics { contentDescription=tab.label },
+                                      horizontalAlignment=Alignment.CenterHorizontally
+                                  ) {
+                                      Box(Modifier.width(38.dp*extent).height(3.dp).background(ink))
+                                      Box(Modifier.padding(top=4.dp).size(46.dp,32.dp)
+                                          .clip(RoundedCornerShape(16.dp))
+                                          .background(when{ !tab.enabled->ink.copy(alpha=.08f)
+                                              hero->mandarin
+                                              else->Color.Transparent }),contentAlignment=Alignment.Center){
+                                          CompositionLocalProvider(LocalContentColor provides
+                                              if(!tab.enabled)ink.copy(alpha=.58f) else if(hero)Color.Black else ink) {
+                                              Box(Modifier.clearAndSetSemantics{}) { icon(tab.key,active) }
+                                          }
+                                      }
+                                      Text(tab.short,Modifier.padding(horizontal=2.dp,vertical=3.dp).clearAndSetSemantics{},
+                                          color=if(tab.enabled)ink else ink.copy(alpha=.68f),
+                                          style=MaterialTheme.typography.labelMedium,
+                                          fontWeight=if(active)FontWeight.Bold else FontWeight.Normal,
+                                          textAlign=TextAlign.Center,letterSpacing=0.sp)
+                                  }
+                              }
+                          }
+                      }
+                  }
+              }
+          }
           
-          def digest(data):
-              return hashlib.sha256(data).hexdigest()
+          @Composable internal fun EditionTitle(eyebrow:String,title:String,detail:String="",modifier:Modifier=Modifier){
+              Column(modifier.fillMaxWidth().padding(vertical=10.dp).semantics(mergeDescendants=true){heading()}) {
+                  Row(verticalAlignment=Alignment.CenterVertically){
+                      Box(Modifier.size(23.dp,4.dp).background(mandarin))
+                      if(eyebrow.isNotBlank())Text(eyebrow,Modifier.padding(start=10.dp),style=MaterialTheme.typography.labelLarge)
+                  }
+                  Text(title,Modifier.padding(top=4.dp),style=MaterialTheme.typography.headlineMedium,
+                      fontWeight=FontWeight.Bold,color=MaterialTheme.colorScheme.onSurface)
+                  if(detail.isNotBlank()&&detail!=title)Text(detail,style=MaterialTheme.typography.bodyLarge)
+              }
+          }
           
+          /** Same layout in the customer menu and in the editor. An absent price
+           * stays absent. The renderer does not infer stock from a draft. */
+          @Composable internal fun EditionDish(
+              name:String, section:String, price:String?, detail:String,
+              photo:@Composable ()->Unit={}, footer:@Composable ()->Unit={}
+          ){
+              Column(Modifier.fillMaxWidth().testTag("edition-dish")){
+                  HorizontalDivider()
+                  Column(Modifier.padding(vertical=12.dp).semantics(mergeDescendants=true){heading()}){
+                      if(section.isNotBlank())Text(section,style=MaterialTheme.typography.labelLarge)
+                      BoxWithConstraints(Modifier.fillMaxWidth()){
+                          val large = LocalDensity.current.fontScale>=1.35f || maxWidth<320.dp || (price?.length?:0)>13
+                          if(large) {
+                              Column {
+                                  Text(name,style=MaterialTheme.typography.headlineSmall)
+                                  if(price!=null)Text(price,style=MaterialTheme.typography.titleMedium)
+                              }
+                          }else Row(verticalAlignment=Alignment.CenterVertically){
+                              Text(name,Modifier.weight(1f).padding(end=12.dp),style=MaterialTheme.typography.headlineSmall)
+                              if(price!=null)Text(price,style=MaterialTheme.typography.titleMedium)
+                          }
+                      }
+                      if(detail.isNotBlank())Text(detail,Modifier.padding(top=4.dp),style=MaterialTheme.typography.bodyMedium)
+                  }
+                  photo()
+                  footer()
+              }
+          }
           
-          def pack(data):
-              # libvips is provided by the versioned Sharp build tool. No application dependency.
-              cmd = """
-              const sharp=require("sharp")
-              if (sharp.versions.sharp!=="0.34.5") throw Error("sharp 0.34.5 required")
-              const raw=require("node:fs").readFileSync(0)
-              const image=sharp(raw,{limitInputPixels:64000000,failOn:"error"})
-              image.metadata().then(async m=>{
-                if(!["jpeg","png"].includes(m.format)) throw Error("type")
-                if(Math.max(m.width,m.height)<1280||Math.min(m.width,m.height)<720) return
-                const {data,info}=await image.rotate().resize({width:1920,height:1920,
-                  fit:"inside",withoutEnlargement:true}).webp({quality:83,effort:5}).toBuffer({resolveWithObject:true})
-                const check=await sharp(data).metadata()
-                if(check.exif||check.iptc||check.xmp||check.icc||check.format!=="webp")throw Error("unexpected metadata")
-                if(Math.min(info.width,info.height)<720||data.length>1600000) return
-                process.stderr.write([m.width,m.height,info.width,info.height].join(" "))
-                process.stdout.write(data)
-              }).catch(()=>{process.exitCode=1})
-              """
-              result=subprocess.run(["node","-e",cmd],input=data,stdout=subprocess.PIPE,
-                                    stderr=subprocess.PIPE,timeout=55,check=True)
-              out=result.stdout
-              if not out:
-                  return None
-              w,h,ow,oh=map(int,result.stderr.split())
-              return out,[w,h,len(data),digest(data),ow,oh,len(out),digest(out)]
+          @Composable internal fun EditionLine(title:String,summary:String="",enabled:Boolean=true,open:()->Unit){
+              Column(Modifier.fillMaxWidth()){
+                  HorizontalDivider()
+                  Row(Modifier.fillMaxWidth().heightIn(min=60.dp).clickable(enabled=enabled,role=Role.Button,onClick=open)
+                      .padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
+                      Text(title,Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
+                      if(summary.isNotEmpty())Text(summary,Modifier.padding(start=6.dp),style=MaterialTheme.typography.labelLarge)
+                      Text(if(androidx.compose.ui.platform.LocalLayoutDirection.current==LayoutDirection.Rtl)"‹" else "›",
+                          Modifier.padding(start=12.dp).clearAndSetSemantics{},style=MaterialTheme.typography.headlineSmall)
+                  }
+              }
+          }
+          KT
+          cat >src/main/java/ZippleMenuBook.kt <<'KT'
+          package cm.naxa.zipple
           
+          import androidx.compose.animation.animateColorAsState
+          import androidx.compose.animation.core.*
+          import androidx.compose.foundation.*
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.foundation.selection.selectable
+          import androidx.compose.foundation.selection.selectableGroup
+          import androidx.compose.material3.*
+          import androidx.compose.runtime.*
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.graphics.graphicsLayer
+          import androidx.compose.ui.platform.LocalDensity
+          import androidx.compose.ui.platform.testTag
+          import androidx.compose.ui.semantics.*
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.unit.dp
+          import java.text.Normalizer
+          import java.util.Locale
           
-          def run(index,lock,directory):
-              rows={row["id"]:row for row in json.loads(index.read_text(encoding="utf-8"))["references"]}
-              expected=json.loads(lock.read_text(encoding="utf-8"))
-              if not expected:
-                  raise ValueError("Missing locks")
-              directory.mkdir(parents=True, exist_ok=False)
-              records={}
-              local=os.environ.get("ZIPPLE_MENU_HD")
-              for key, spec in sorted(expected.items()):
-                  row=rows[key]
-                  if not re.fullmatch(r"[a-z0-9-]+",key) or row["sha256"]!=spec[0] or row["license"]!=spec[1]:
-                      raise ValueError("Source no longer matches " + key)
-                  if not row["source"].startswith("https://commons.wikimedia.org/wiki/File:") or not row["license_url"].startswith("https://creativecommons.org/"):
-                      raise ValueError("Attribution " + key)
-                  name=key+"-"+spec[-1][:16]+".webp"
-                  if local:
-                      out=(Path(local)/name).read_bytes()
-                  else:
-                      buf=original(row["file"])
-                      if digest(buf)!=spec[5]:
-                          raise ValueError("Original differs " + key)
-                      out, actual=pack(buf)
-                      if actual!=spec[2:]:
-                          raise ValueError("Representation differs " + key)
-                      time.sleep(1.2)
-                  if len(out)!=spec[-2] or digest(out)!=spec[-1]:
-                      raise ValueError("Asset differs " + key)
-                  (directory/name).write_bytes(out)
-                  records[row["sha256"]]={"file":name,"width":spec[6],"height":spec[7],"sha256":spec[-1]}
-              (directory/"images.json").write_text(json.dumps(records,sort_keys=True),encoding="utf-8")
-              print("Verified HD",len(records))
+          /** A projection of an offer, with no transport, account, price rule or persisted draft. */
+          internal data class MenuLine(
+              val id:String,val title:String,val group:String,val detail:String,val xaf:Long?,
+              val suspended:Boolean=false,val left:Int?=null,val revision:List<String> = emptyList()
+          ){
+              val searchable=menuTerms("$title $group $detail")
+              val amount get()=xaf?.takeIf{it>0}?.let{"$it FCFA"}
+          }
+          internal fun menuTerms(value:String):String=Normalizer.normalize(value,Normalizer.Form.NFKD)
+              .lowercase(Locale.ROOT).replace(Regex("[\\p{M}ـ]"),"")
+              .replace(Regex("[^\\p{L}\\p{N}]+")," ").trim()
           
+          internal fun matchesMenu(query:String):(MenuLine)->Boolean {
+              val words=menuTerms(query).split(' ').filter{it.isNotEmpty()}
+              return {row->words.all{row.searchable.contains(it)}}
+          }
           
-          if __name__=="__main__":
-              run(*(Path(p) for p in sys.argv[1:]))
-          PY
+          /** Private to the active composition. Never store the editor in saved-state bundles. */
+          internal class MenuScratch {
+              private val fields=mutableStateMapOf<String,String>()
+              fun read(key:String,fallback:String)=fields[key]?:fallback
+              fun write(key:String,value:String){fields[key]=value}
+              fun clear(){fields.clear()}
+              fun removePrefix(prefix:String){fields.keys.filter{it.startsWith(prefix)}.forEach{fields.remove(it)}}
+              val edited get()=fields.isNotEmpty()
+          }
+          internal val LocalMenuScratch=compositionLocalOf<MenuScratch?>{null}
+          
+          internal enum class MenuPane(val tag:String){ SHOW("overview"), EDIT("menu"), NEW("new") }
+          
+          @Composable internal fun MenuPaneBar(
+              active:MenuPane,create:Boolean,en:Boolean,ar:Boolean,enabled:Boolean,
+              choose:(MenuPane)->Unit
+          ){
+              val motion=editionMotion()
+              val ink=MaterialTheme.colorScheme.onSurface
+              val density=LocalDensity.current
+              BoxWithConstraints(Modifier.fillMaxWidth()) {
+                  val compact=maxWidth<330.dp || density.fontScale>1.25f
+                  val tabs=MenuPane.entries.filter{it!=MenuPane.NEW||create}
+                  val segment:@Composable (MenuPane,Modifier)->Unit={pane,mod->
+                      val label=when(pane){
+                          MenuPane.SHOW->if(ar)"معاينة" else if(en)"Preview" else "Aperçu"
+                          MenuPane.EDIT->if(ar)"تعديل" else if(en)"Edit" else "Modifier"
+                          MenuPane.NEW->if(ar)"إضافة" else if(en)"Create" else "Créer"
+                      }
+                      val selected=pane==active
+                      val line by animateColorAsState(if(selected)mandarin else ink.copy(alpha=.16f),
+                          tween(if(motion)160 else 0),label="section")
+                      Column(mod.heightIn(min=52.dp).testTag("venue-"+pane.tag)
+                          .selectable(selected,enabled=enabled,role=Role.Tab){ if(!selected)choose(pane) },
+                          horizontalAlignment=Alignment.CenterHorizontally){
+                          Text(label,style=MaterialTheme.typography.titleSmall,color=ink,
+                              fontWeight=if(selected)FontWeight.Bold else FontWeight.Normal,
+                              modifier=Modifier.padding(horizontal=6.dp,vertical=12.dp))
+                          Box(Modifier.fillMaxWidth().height(3.dp).background(line))
+                      }
+                  }
+                  if(compact)Column(Modifier.fillMaxWidth().selectableGroup()){
+                      tabs.forEach{segment(it,Modifier.fillMaxWidth())}
+                  }else Row(Modifier.fillMaxWidth().selectableGroup()){
+                      tabs.forEach{segment(it,Modifier.weight(1f))}
+                  }
+              }
+          }
+          
+          /** The selection is by current data identity. A displaced or ambiguous row never opens another item. */
+          @Composable internal fun MenuBook(
+              lines:List<MenuLine>,en:Boolean,ar:Boolean,create:Boolean,enabled:Boolean,
+              search:@Composable (String,(String)->Unit)->Unit,
+              categories:@Composable (List<Pair<String,String>>,String,(String)->Unit)->Unit,
+              render:@Composable (MenuLine,()->Unit)->Unit,
+              edit:@Composable (MenuLine)->Unit,
+              add:@Composable ()->Unit
+          ){
+              fun t(fr:String,eng:String,arabic:String)=if(ar)arabic else if(en)eng else fr
+              var pane by remember{mutableStateOf(MenuPane.SHOW)}
+              var selected by remember{mutableStateOf<String?>(null)}
+              var query by remember{mutableStateOf("")}
+              var chosen by remember{mutableStateOf("")}
+              var limit by remember{mutableIntStateOf(6)}
+              val selectedLine=lines.singleOrNull{it.id.isNotBlank() && it.id==selected}
+              val active=if(!create&&pane==MenuPane.NEW)MenuPane.SHOW else pane
+              val writing=active==MenuPane.NEW||active==MenuPane.EDIT&&selectedLine!=null
+              var discard by remember{mutableStateOf(false)}
+              val scratch=remember(active,selected){MenuScratch()}
+              val baseline=remember(active,selected){selectedLine}
+              val replaced=baseline!=null && (baseline.copy(left=null)!=selectedLine?.copy(left=null))
+              val focus=androidx.compose.ui.platform.LocalFocusManager.current
+              fun move(next:MenuPane,id:String?=null){
+                  focus.clearFocus()
+                  selected=id
+                  pane=next
+                  discard=false
+              }
+              fun closeEditor(){
+                  if(enabled){
+                      if(scratch.edited)discard=true else move(MenuPane.SHOW)
+                  }
+              }
+              val motion=editionMotion()
+              val intro=remember{Animatable(1f)}
+              LaunchedEffect(active,selected,motion){
+                  if(motion){intro.snapTo(0f);intro.animateTo(1f,tween(175))}
+                  else intro.snapTo(1f)
+              }
+              LaunchedEffect(selectedLine==null,create,pane) {
+                  if((selected!=null&&selectedLine==null)||(pane==MenuPane.NEW&&!create)) move(MenuPane.SHOW)
+              }
+              if(writing){
+                  androidx.activity.compose.BackHandler(enabled=!discard){closeEditor()}
+                  TextButton({closeEditor()},enabled=enabled,modifier=Modifier.heightIn(min=48.dp).testTag("book-back")){
+                      Text(t("Retour à la carte","Back to menu","العودة إلى القائمة"))
+                  }
+                  if(discard)AlertDialog(onDismissRequest={discard=false},
+                      title={Text(t("Quitter la fiche ?","Leave the editor?","مغادرة التحرير؟"))},
+                      text={Text(t("Les modifications non enregistrées seront perdues.","Unsaved changes will be lost.","ستفقد التغييرات غير المحفوظة."))},
+                      dismissButton={TextButton({discard=false},Modifier.testTag("book-keep")){
+                          Text(t("Continuer la saisie","Keep editing","متابعة التحرير"))
+                      }},
+                      confirmButton={TextButton({scratch.clear();move(MenuPane.SHOW)},Modifier.testTag("book-discard"),enabled=enabled){
+                          Text(t("Abandonner les modifications","Discard changes","تجاهل التغييرات"))
+                      }})
+              }else MenuPaneBar(active,create,en,ar,enabled,{move(it)})
+          
+              Column(Modifier.fillMaxWidth().graphicsLayer{
+                  alpha=.87f+.13f*intro.value
+                  translationY=(1f-intro.value)*6.dp.toPx()
+              },verticalArrangement=Arrangement.spacedBy(8.dp)){
+                  if(writing){
+                      CompositionLocalProvider(LocalMenuScratch provides scratch){
+                          if(replaced){
+                              Text(t("Cette fiche a changé. Revenez à la carte pour lire sa dernière version.",
+                                  "This item changed. Go back to the menu to see its latest version.",
+                                  "تغيّر هذا الصنف. ارجع إلى القائمة لمراجعة أحدث نسخة."),
+                                  Modifier.semantics{liveRegion=LiveRegionMode.Assertive},color=MaterialTheme.colorScheme.error)
+                          }else if(active==MenuPane.NEW){
+                              EditionTitle(t("Carte","Menu","القائمة"),t("Nouvel article","New item","صنف جديد"))
+                              add()
+                          }else if(selectedLine!=null)key(selectedLine.id){
+                              EditionTitle(t("Modifier","Edit","تعديل"),selectedLine.title,selectedLine.amount.orEmpty())
+                              edit(selectedLine)
+                          }
+                      }
+                  }else{
+                      val groups=lines.map{it.group}.distinct()
+                      val actual=chosen.takeIf{key->groups.any{"g:"+it==key}}.orEmpty()
+                      val matches=remember(query){matchesMenu(query)}
+                      val shown=lines.filter{(actual.isEmpty()||actual=="g:"+it.group)&&matches(it)}
+                      search(query){query=it.take(90);limit=6}
+                      if(groups.size>1)categories(
+                          listOf("" to t("Tout","All","الكل"))+groups.map{"g:"+it to it.ifBlank{t("Sans catégorie","Uncategorized","بلا فئة")}},
+                          actual){chosen=it;limit=6}
+                      if(shown.isEmpty()){
+                          Text(if(lines.isEmpty())t("La carte est vide.","The menu is empty.","القائمة فارغة.")
+                              else t("Aucun article ne correspond.","No matching items.","لا توجد أصناف مطابقة."),
+                              Modifier.semantics{liveRegion=LiveRegionMode.Polite})
+                          if(lines.isNotEmpty())TextButton({query="";chosen="";limit=6},Modifier.testTag("book-clear")){
+                              Text(t("Voir toute la carte","Show full menu","عرض القائمة كاملة"))
+                          }
+                      }else{
+                          Text(t("Articles","Items","الأصناف")+" · "+shown.size,
+                              Modifier.semantics{liveRegion=LiveRegionMode.Polite},style=MaterialTheme.typography.labelLarge)
+                          val counts=lines.groupingBy{it.id}.eachCount()
+                          shown.take(limit).forEachIndexed{index,line->
+                              val unique=line.id.isNotBlank()&&counts[line.id]==1
+                              key(line.id,if(unique)0 else index) {
+                                  val open:()->Unit={if(enabled&&unique)move(MenuPane.EDIT,line.id)}
+                                  if(active==MenuPane.EDIT)EditionLine(line.title,line.amount.orEmpty(),enabled&&unique,open)
+                                  else if(unique)render(line,open)
+                                  else Text(t("Actualisez la carte avant de modifier cet article.","Refresh the menu before editing this item.","حدّث القائمة قبل تعديل هذا الصنف."))
+                              }
+                          }
+                          if(shown.size>limit)TextButton({limit+=6},Modifier.heightIn(min=48.dp).testTag("book-more")){
+                              Text(t("Afficher la suite","Show more","عرض المزيد"))
+                          }
+                      }
+                  }
+              }
+          }
+          KT
+          mkdir -p src/test/java
+          cat >src/test/java/BookTest.kt <<'TEST'
+          package cm.naxa.zipple
+          import androidx.compose.foundation.*
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.material3.*
+          import androidx.compose.runtime.*
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.platform.*
+          import androidx.compose.ui.unit.*
+          import androidx.compose.ui.test.*
+          import androidx.compose.ui.test.junit4.v2.createComposeRule
+          import org.junit.Assert.*
+          import org.junit.Rule
+          import org.junit.Test
+          
+          @org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
+          @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+          @org.robolectric.annotation.Config(sdk=[26,35],qualifiers="w375dp-h812dp-mdpi")
+          class BookTest {
+              @get:Rule val ui=createComposeRule()
+              private val one=MenuLine("a","Ndolé","Cuisine","Mijoté",2300L)
+              private val two=MenuLine("b","Jus frais","Boissons","Citron",null)
+              private var snapshot by mutableStateOf(listOf(one,two))
+              private var allowCreate by mutableStateOf(true)
+              private var owner by mutableStateOf(1)
+              private fun set(lang:String="fr") {
+                  val ar=lang=="ar"
+                  ui.setContent {
+                      CompositionLocalProvider(LocalDensity provides Density(1f,if(ar)2f else 1f),
+                          LocalLayoutDirection provides if(ar)LayoutDirection.Rtl else LayoutDirection.Ltr) {
+                      MaterialTheme(colorScheme=if(ar)darkColorScheme() else lightColorScheme()) {
+                          Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())){
+                              val editor:@Composable (String)->Unit={base->
+                                  val draft=checkNotNull(LocalMenuScratch.current)
+                                  OutlinedTextField(draft.read("title",base),{draft.write("title",it)},Modifier.testTag("draft"))
+                              }
+                              key(owner){ MenuBook(snapshot,lang=="en",ar,allowCreate,true,
+                                  search={value,change->OutlinedTextField(value,change,Modifier.testTag("query"))},
+                                  categories={groups,_,pick->Row{groups.forEach{(k,v)->TextButton({pick(k)},Modifier.testTag("g-"+k)){Text(v)}}}},
+                                  render={line,click->EditionDish(line.title,line.group,line.amount,line.detail){
+                                      Button(click,Modifier.testTag("go-"+line.id)){Text("Open")}
+                                  }},
+                                  edit={editor(it.title)},add={editor("")}) }
+                          }
+                      }}
+                  }
+              }
+              private fun tag(s:String)=ui.onNodeWithTag(s)
+              private fun tap(s:String){tag(s).performScrollTo().performClick();ui.waitForIdle()}
+              @Test fun searchAndReturn() {
+                  set()
+                  tag("query").performTextReplacement("mijote NDOLE")
+                  tag("go-b").assertDoesNotExist()
+                  tap("go-a")
+                  tag("draft").assertTextEquals("Ndolé")
+                  tap("book-back")
+                  tag("query").assertTextEquals("mijote NDOLE")
+                  tag("query").performTextReplacement("inexistant")
+                  tap("book-clear")
+                  tap("g-g:Boissons")
+                  tag("go-a").assertDoesNotExist()
+                  tag("go-b").assertExists()
+                  ui.onNodeWithText("2300 FCFA").assertDoesNotExist()
+              }
+              @Test fun arabicDraftAndExplicitDiscard() {
+                  set("ar")
+                  tap("venue-new")
+                  tag("draft").performTextReplacement("سلطة الدار")
+                  tap("book-back")
+                  tag("book-keep").performClick()
+                  tag("draft").assertTextEquals("سلطة الدار")
+                  tap("book-back")
+                  tag("book-discard").performClick()
+                  tap("venue-new")
+                  tag("draft").assertTextEquals("")
+                  ui.runOnIdle{allowCreate=false}
+                  tag("draft").assertDoesNotExist()
+                  tag("venue-new").assertDoesNotExist()
+              }
+              @Test fun staleItemAndScope() {
+                  set("en")
+                  tap("go-a")
+                  tag("draft").performTextReplacement("Seasonal")
+                  ui.runOnIdle{snapshot=listOf(two,one.copy(left=0))}
+                  tag("draft").assertTextEquals("Seasonal")
+                  ui.runOnIdle{snapshot=listOf(one.copy(xaf=2500L),two)}
+                  tag("draft").assertDoesNotExist()
+                  ui.onNodeWithText("This item changed.",substring=true).assertExists()
+                  ui.runOnIdle{owner++}
+                  tag("book-back").assertDoesNotExist()
+                  tap("go-a")
+                  tag("draft").assertTextEquals("Ndolé")
+                  ui.runOnIdle{snapshot=listOf(two)}
+                  tag("draft").assertDoesNotExist()
+                  tag("go-b").assertExists()
+              }
+              @Test fun invalidIdsAndPagination() {
+                  snapshot=listOf(one,one,two.copy(id=""))+(1..6).map{two.copy(id="b"+it)}
+                  set()
+                  tag("go-a").assertDoesNotExist()
+                  tag("go-").assertDoesNotExist()
+                  tag("go-b6").assertDoesNotExist()
+                  tap("book-more")
+                  tap("go-b6")
+                  tag("draft").assertTextEquals("Jus frais")
+              }
+              @Test fun arabicAndAmount(){
+                  assertTrue(matchesMenu("طازج سمك")(one.copy(title="سَـمَك طازج")))
+                  assertFalse(matchesMenu("citron grillé")(two))
+                  assertNull(two.amount)
+                  assertNull(one.copy(xaf=0L).amount)
+                  val cache=MenuScratch()
+                  cache.write("one/2/name","X")
+                  cache.write("one/22/name","Y")
+                  cache.removePrefix("one/2/")
+                  assertEquals("",cache.read("one/2/name",""))
+                  assertEquals("Y",cache.read("one/22/name",""))
+                  cache.clear()
+                  assertFalse(cache.edited)
+              }
+          }
+          TEST
+          sha256sum src/main/java/*.kt
+          gradle -Dorg.gradle.internal.http.connectionTimeout=90000 -Dorg.gradle.internal.http.socketTimeout=140000 --no-daemon --max-workers=2 --console=plain testDebugUnitTest > log 2>&1 && result=0 || result=$?
+          if ls build/outputs/apk/debug/*apk >/dev/null 2>&1; then
+            mkdir dex
+            unzip -q build/outputs/apk/debug/*.apk 'classes*.dex' -d dex
+            "$ANDROID_HOME/build-tools/37.0.0/dexdump" -d dex/classes*.dex | awk '/Landroidx\/compose\/ui\/input\/pointer\/util\/.*Velocity/ { tracker++ } /invoke-.*Ljava\/lang\/Math;\.clamp/ { unguarded++ } /invoke-.*clamp/ { total++ } END { print "DEX_TRACKER",tracker+0,"MATH_CLAMP",unguarded+0,"CLAMP_ANY",total+0 }'
+          fi
+          grep -E '^(UI_MODULE|TEST_MODULE) androidx\.(window:window:|core:core(-ktx)?:|tracing:tracing:|navigation3:navigation3-ui:|compose.animation:animation:|test:(core|runner|rules):|test.ext:junit:|test.espresso:espresso-core:)' log || true
+          grep -E '(^[ew]:|^> |^Execution failed|^Plugin |^  Line|^Caused by:|requires |Could not |^Script |incompatible|error:|BUILD |tests completed)' log|grep -v '^> Task'|tail -20|cut -c1-210 || true
           python3 - <<'PY'
-          from prepare import *
-          names=[["ndole","Plat de ndolè au poulet dans un restaurant camerounais.jpg"],["poulet-dg","Poulet DG.JPG"],["eru","Water fufu and Eru.jpg"],["fish","Poisson plantain miondo.JPG"],["mbongo","Mbongo tchobi et banae plantin malxé.jpg"],["kati","Kati kati.jpg"],["achu","Achu meal.jpg"],["koki","Koki.jpeg"],["kondre","PLAT DE KONDRE.png"],["sanga","Sanga, Plat camerounais.jpg"],["plantain-fried","Fried plantain.jpg"],["bissap","Sobolo.jpg"],["soya","Flame-kissed soya skewers, golden dodo.jpg"],["chicken","Poulet braisé, frites et bières..JPG"],["ginger","Ginger Juice.jpg"],["whisky-glass","Whiskey in a Glencairn.jpg"],["red-wine","Bottle and glass of red wine.jpg"],["champagne-glass","Champagne glasses.JPG"],["ndole-royal","Ndole royal.jpg"],["okok","Okok and kassava.jpg"],["ekwang","Ekwang.jpg"],["ndomba","Ndomba de poulet.jpg"],["miondo","Miondo.jpg"],["rice-white","White Rice.jpg"],["fries","French Fries.jpg"],["pizza","Pizza food.jpg"],["grilled-pork","Grilled Pork.jpg"],["pineapple-juice","Refreshing, golden pineapple juice.jpg"],["tamarind-juice","Jus de tamarin.jpg"],["okra-sauce","Sauce gombo togo.jpg"],["pistachio-sauce","Sauce pistache au poulet.jpg"],["beans","Cooked sorana beans with olive oil and pepper 1.jpg"],["grilled-bass","Plat de piron au bar braisé @.jpg"],["tilapia","Grilled Tilapia - Winneba.jpg"],["chicken-skewers","Brochettes de poulet mariné en fin de cuisson au barbecue (avril 2020).jpg"],["pork-ribs","Balinese Roasted Pork Ribs - Iga Babi Panggang Bali.JPG"],["chops","Côtelettes de mouton accompagnement légumes.jpg"],["grilled-shrimp","Crevettes grillées - Le Harenguier (Beynost).jpg"],["boiled-plantains","Plantain demi-mûr bouilli.jpg"],["fried-rice","Riz sauté à la tchadienne.jpg"],["fufu","Fufu 1.jpg"],["corn-couscous","Plat de couscous de maïs accompagné de légumes.jpg"],["potatoes","Pommes de terre sarladaises 02.jpg"],["sandwich","Sandwich on a cutting board.jpg"],["omelette","Omelette 1.jpg"],["roast-chicken","Poulet rôti aux pommes de terre.jpg"],["steak","Steak and onions.jpg"],["mixed-salad","Mixed-Salad-German-Cuisine.JPG"],["soup","Asparagus soup (spargelsuppe).jpg"],["fried-fish","Fried Fish 2.jpg"],["crepes","Crepes dsc07085.jpg"],["beignets","Beignets at Pastis (15057250578).jpg"],["croissant","Croissants au beurre (18953292873).jpg"],["fruit-salad","Dessert salade de fruits.jpg"],["mango-juice","Jus de mangue naturel (Tchad).jpg"],["passion-juice","Passion Fruit juice.jpg"],["watermelon-juice","Watermelon juice in glass.jpg"],["soursop-juice","Jus de corossol dans un hôtel au Bénin.jpg"],["orange-juice","Jus d'orange naturel.jpg"],["coffee","A small cup of coffee.JPG"],["mocktail","Mocktail Margarita - Food for Friends 2026-03-09.jpg"],["smoothie","Kiwi Smoothie.jpg"],["cocktail","IBA Cocktail Angel Face (28068833805).jpg"],["p1-14-1","Bâton de manioc.jpg"],["p1-22-1","Phoenix chicken spaghetti dish Old Spaghetti Factory restaurant.JPG"],["p1-42-2","Glass of rosé wine Margate Kent England.jpg"],["p1-03-2","Fufu accompagné d'une sauce arachide au poulet.JPG"],["p1-15-2","Water fufu and eru 03.jpg"],["p1-43-2","Cognac glass.jpg"],["p1-47-1","Peppermint liqueur in a glass.jpg"],["p1-17-1","Bouillie d'igname.JPG"],["p1-21-1","Hamburger with beef bacon.jpg"],["p1-25-1","Glass of cold mineral water.jpg"],["p1-29-2","Tea cup (Unsplash).jpg"],["p1-41-1","Carafe et verres de vin blanc.jpg"],["p1-16-1","Cooked cocoyam.jpg"],["p1-24-1","Crème glacée framboise & crème chantilly.jpg"],["p1-44-1","Rhum.JPG"],["p2-bobolo-1","Bobolo dans un restaurant africain à Lyon (2019).jpg"],["p2-plantain-2","Fried ripe plantain.jpg"],["p2-sausage-1","Sausages on a Grill.jpg"],["p2-fish-1","Fish Sarciado.jpg"],["p2-soda-2","Drink-341489.jpg"]]
-          for key,filename in names:
-              try:
-                  b=original(filename)
-                  value=pack(b)
-                  if value:
-                      out, proof=value
-                      print("PHOTO",key,*proof,flush=True)
-                  else:print("SMALL",key,flush=True)
-              except urllib.error.HTTPError as exc:
-                  print("HTTP",key,exc.code,flush=True)
-                  if exc.code in [401,403,429,451]:raise SystemExit(1)
-              except Exception as exc:
-                  print('REJECT',key,type(exc).__name__,flush=True)
-                  if isinstance(exc,subprocess.CalledProcessError): raise SystemExit(1)
-              time.sleep(1.2)
+          import xml.etree.ElementTree as tree,glob
+          for f in glob.glob("build/test-results/testDebugUnitTest/*.xml"):
+           r=tree.parse(f)
+           for out in r.findall('system-out'):
+            for l in (out.text or '').splitlines():
+             if l.startswith('sdk='):print(l[:280])
+           for c in r.findall("testcase"):
+            error=c.find('failure')
+            print(c.get('name'),"OK" if error is None else (error.get('message') or "")[:220])
+            if error is not None:print([x.strip() for x in (error.text or '').splitlines() if 'BookTest.kt' in x or 'Caused by:' in x][:3])
           PY
+          if [ "$result" != 0 ];then tail -28 log |cut -c1-210; fi
+          exit "$result"
+          
