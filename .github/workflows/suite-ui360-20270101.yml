@@ -1,0 +1,104 @@
+name: SUITE Android · compatibilité isolée
+on:
+  push:
+    branches: ['qa/suite-ui360-alpha07-20270101']
+    paths: ['.github/workflows/suite-ui360-20270101.yml']
+permissions: {}
+jobs:
+  preview:
+    if: github.repository == 'kenzimayaka-glitch/NAXA-QA-PRIVATE' && github.run_attempt == 1 && github.event.deleted == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    steps:
+      - name: Public Android dependency inventory
+        run: |
+          set -eu
+          echo JAVA_HOME="$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          cd "$RUNNER_TEMP"
+          python3 - <<'PY'
+          import urllib.request as u, xml.etree.ElementTree as e, concurrent.futures as f, json, re
+          deps="""androidx.navigation3:navigation3-ui:1.3.0-alpha07
+          androidx.navigation3:navigation3-runtime:1.3.0-alpha07
+          androidx.compose:compose-bom-alpha:2026.12.00
+          androidx.compose.material3:material3:1.6.0-alpha03
+          androidx.compose.material3.adaptive:adaptive:1.4.0-alpha03
+          androidx.activity:activity-compose:1.14.0-alpha03
+          androidx.lifecycle:lifecycle-viewmodel-compose:2.12.0-rc01
+          androidx.room:room-runtime:2.8.5
+          com.android.tools.build:gradle:9.7.0-alpha02
+          org.jetbrains.kotlin:kotlin-gradle-plugin:2.5.20-Beta1
+          org.jetbrains.kotlin:compose-compiler-gradle-plugin:2.5.20-Beta1""".splitlines()
+          for group,names in [('animation','animation animation-core animation-graphics'),('ui','ui ui-test-junit4 ui-text ui-graphics'),('foundation','foundation foundation-layout'),('runtime','runtime runtime-saveable')]:
+              for name in names.split(): deps.append('androidx.compose.'+group+':'+name+':1.14.0-alpha03')
+          def check(dep):
+              g,a,v=dep.split(':')
+              root='https://repo.maven.apache.org/maven2/' if g.startswith('org.') else 'https://dl.google.com/dl/android/maven2/'
+              path=root+g.replace('.','/')+'/'+a+'/'
+              try:
+                  doc=e.fromstring(u.urlopen(path+'maven-metadata.xml',timeout=20).read())
+                  latest=doc.findtext('versioning/latest')
+                  if not re.fullmatch('[0-9a-z.A-Z_-]+',latest or ''): latest='unknown'
+                  if not any(x.text==v for x in doc.findall('versioning/versions/version')): return dep,latest,'missing'
+                  assert u.urlopen(path+v+'/'+a+'-'+v+'.pom',timeout=20).status==200
+                  return dep,latest,'ok'
+              except Exception as ex: return dep,'unknown',type(ex).__name__
+          with f.ThreadPoolExecutor(5) as pool: results=list(pool.map(check,deps))
+          for row in results: print('POM',*row)
+          print('Gradle stable',json.load(u.urlopen('https://services.gradle.org/versions/current'))['version'])
+          if any(x[2]!='ok' for x in results): raise SystemExit('Dependency unavailable')
+          PY
+      - name: Compile synthetic graph only
+        run: |
+          set -eu
+          cd "$RUNNER_TEMP"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.2'
+          test -d "$ANDROID_HOME/platforms/android-37.2"
+          url=https://services.gradle.org/distributions/gradle-9.9.4-bin.zip
+          curl -fsSL "$url" -o graph.zip
+          echo "$(curl -fsSL "$url.sha256")  graph.zip" | sha256sum -c -
+          unzip -q graph.zip
+          mkdir -p pilot/src/main/java
+          cd pilot
+          cat > settings.gradle.kts <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name="prototype"
+          EOF
+          cat > build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.library") version "9.7.0-alpha02"
+              id("org.jetbrains.kotlin.plugin.compose") version "2.5.20-Beta1"
+              id("org.jetbrains.kotlin.plugin.serialization") version "2.5.20-Beta1"
+          }
+          android {
+              namespace="org.example.preview"
+              compileSdk { version = release(37) { minorApiLevel = 2 } }
+              defaultConfig { minSdk=26 }
+              buildFeatures { compose=true }
+          }
+          dependencies {
+              implementation(platform("androidx.compose:compose-bom-alpha:2026.12.00"))
+              implementation("androidx.navigation3:navigation3-ui:1.3.0-alpha07")
+              implementation("androidx.navigation3:navigation3-runtime:1.3.0-alpha07")
+              implementation("androidx.compose.animation:animation:1.14.0-alpha03")
+              implementation("androidx.compose.material3:material3:1.6.0-alpha03")
+              implementation("androidx.activity:activity-compose:1.14.0-alpha03")
+          }
+          EOF
+          echo '<manifest/>' > src/main/AndroidManifest.xml
+          echo 'android.useAndroidX=true' > gradle.properties
+          cat > src/main/java/Preview.kt <<'EOF'
+          package org.example.preview
+          import androidx.navigation3.runtime.*
+          import androidx.navigation3.ui.NavDisplay
+          import androidx.compose.runtime.Composable
+          import androidx.compose.material3.Text
+          import kotlinx.serialization.Serializable
+          @Serializable data object Lobby: NavKey
+          @Composable fun Preview() {
+              val stack = rememberNavBackStack(Lobby)
+              NavDisplay(backStack=stack, onBack={}, entryProvider=entryProvider { entry<Lobby> { Text("Preview") } })
+          }
+          EOF
+          ../gradle-9.9.4/bin/gradle --no-daemon assembleRelease
