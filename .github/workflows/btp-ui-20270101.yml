@@ -1,0 +1,48 @@
+name: BTP public UI tooling
+on:
+  push:
+    branches: [qa/btp-ui-20270101-48290e3f]
+    paths: ['.github/workflows/btp-ui-20270101.yml']
+permissions: {}
+jobs:
+  resolve:
+    if: github.repository == 'kenzimayaka-glitch/NAXA-QA-PRIVATE' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: BTP tooling
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -IB - <<'PY'
+          import urllib.request as http,xml.etree.ElementTree as xml,re,json,concurrent.futures
+          def probe(row):
+           path,target=row.split()
+           prefix="https://repo.maven.apache.org/maven2/" if path.startswith("org/") else "https://dl.google.com/dl/android/maven2/"
+           data=http.urlopen(prefix+path+"/maven-metadata.xml",timeout=22).read()
+           versions=[v.text for v in xml.fromstring(data).findall("./versioning/versions/version")]
+           prev=[v for v in versions if re.search('alpha|beta|rc|eap',v,re.I)]
+           print("BTP_LIB",path.split("/")[-1],target,target in versions,versions[-1],prev[-1] if prev else "-")
+          items="""com/android/tools/build/gradle 9.7.0-alpha02
+          org/jetbrains/kotlin/kotlin-gradle-plugin 2.5.20-Beta1
+          org/jetbrains/kotlin/compose-compiler-gradle-plugin 2.5.20-Beta1
+          androidx/navigation3/navigation3-ui 1.3.0-alpha07
+          androidx/navigation3/navigation3-runtime 1.3.0-alpha07
+          androidx/compose/compose-bom-alpha 2026.12.00
+          androidx/compose/animation/animation 1.14.0-alpha03
+          androidx/compose/animation/animation-core 1.14.0-alpha03
+          androidx/compose/animation/animation-graphics 1.14.0-alpha03
+          androidx/compose/material3/material3 1.6.0-alpha03
+          androidx/activity/activity-compose 1.14.0-alpha03
+          androidx/work/work-runtime 2.12.0
+          androidx/test/runner 1.8.0-alpha04
+          androidx/test/ext/junit 1.4.0-alpha04
+          androidx/test/espresso/espresso-core 3.8.0-alpha04""".splitlines()
+          with concurrent.futures.ThreadPoolExecutor(4) as pool:
+           for f in [pool.submit(probe,row) for row in items]:
+            try:f.result()
+            except Exception as ex:print("BTP_UNRESOLVED",type(ex).__name__,getattr(ex,'code',''))
+          for name in ('current','release-candidate'):
+           j=json.load(http.urlopen("https://services.gradle.org/versions/"+name,timeout=15));print("BTP_GRADLE",name,j.get('version'))
+          PY
+          sdkmanager --list --channel=3 | awk '/platforms;android-37/{print "BTP_SDK",$1}' | sort -u
