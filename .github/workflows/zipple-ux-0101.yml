@@ -1,4 +1,4 @@
-name: ZippLe UI • Restauration et retrait de destinations typées
+name: ZippLe UI • Vérifier les destinations sérialisables corrigées
 on:
   push:
     branches: ['qa/zipple-ux-0101']
@@ -366,7 +366,7 @@ jobs:
           
           @Composable internal fun EditionPath(
               path:List<String>, visible:Set<String>, drawer:Boolean,
-              pop:()->Unit, render:@Composable(String)->Unit
+              pop:()->Unit, render:@Composable (String)->Unit
           ){
               val target=path.filter { it in visible }.distinct().map(::EditionKey)
               if(target.isEmpty() || target.last().screen!=path.last()) return
