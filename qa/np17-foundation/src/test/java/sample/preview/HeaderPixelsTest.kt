@@ -73,7 +73,7 @@ class HeaderPixelsTest {
         val end=position("full",height,true)
         check(start>half && half>end)
         check(position("beyond",height*2,true)==end)
-        check(position("motionOff",height,true)==start)
+        check(position("motionOff",height,false)==start)
         check(position("resumed",height/2,true)==half)
         check(position("overscroll",-height,true)==start)
     }
