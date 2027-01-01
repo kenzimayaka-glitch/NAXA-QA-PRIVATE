@@ -1,4 +1,4 @@
-name: ZippLe UI • Atelier • prix, quantité, revue et geste interrompu
+name: ZippLe UI • Carte et services • ouverture volontaire et refus sans réseau
 on:
   push:
     branches: ['qa/zipple-ux-0101']
@@ -120,463 +120,81 @@ jobs:
           ENDGRADLE
           mkdir -p src/main/java
           echo '<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application android:label="UI" android:allowBackup="false"/></manifest>' > src/main/AndroidManifest.xml
-          cat >src/main/java/ZippleEdition.kt <<'KT'
+          cat >src/main/java/ZippleVenueMenuLink.kt <<'KT'
           package cm.naxa.zipple
           
-          import android.animation.ValueAnimator
-          import androidx.compose.animation.core.animateFloatAsState
-          import androidx.compose.animation.core.tween
-          import androidx.compose.foundation.*
+          import android.content.ActivityNotFoundException
+          import android.content.Context
+          import android.content.Intent
+          import android.net.Uri
           import androidx.compose.foundation.layout.*
-          import androidx.compose.foundation.selection.selectable
-          import androidx.compose.foundation.selection.selectableGroup
-          import androidx.compose.foundation.shape.RoundedCornerShape
           import androidx.compose.material3.*
           import androidx.compose.runtime.*
-          import androidx.compose.ui.Alignment
           import androidx.compose.ui.Modifier
-          import androidx.compose.ui.draw.clip
-          import androidx.compose.ui.graphics.Color
-          import androidx.compose.ui.platform.LocalDensity
+          import androidx.compose.ui.platform.LocalContext
           import androidx.compose.ui.platform.testTag
           import androidx.compose.ui.semantics.*
-          import androidx.compose.ui.text.font.FontWeight
-          import androidx.compose.ui.text.style.TextAlign
-          import androidx.compose.ui.unit.*
-          
-          internal val mandarin = Color(0xFFF56202)
-          
-          @Composable internal fun editionMotion() = ValueAnimator.areAnimatorsEnabled() &&
-              (androidx.compose.ui.platform.LocalContext.current.getSystemService(android.content.Context.ACCESSIBILITY_SERVICE) as? android.view.accessibility.AccessibilityManager)?.isTouchExplorationEnabled != true
-          
-          internal data class EditionTab(
-              val key:String, val label:String, val short:String = label, val enabled:Boolean = true
-          )
-          
-          /** Selection and the service shortcut are two independent signals. At large type
-           * keep the type scale and reveal the selected destination without clipping it. */
-          @Composable internal fun EditionDock(
-              tabs: List<EditionTab>, current:String, tag:String,
-              icon:@Composable (String,Boolean)->Unit, choose:(String)->Unit
-          ) {
-              if(tabs.isEmpty()) return
-              val density = LocalDensity.current
-              val motion = editionMotion()
-              val scroll = rememberScrollState()
-              val ink = MaterialTheme.colorScheme.onSurface
-              Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)) {
-                  HorizontalDivider()
-                  BoxWithConstraints(Modifier.fillMaxWidth()) {
-                      val slot = maxOf(maxWidth / tabs.size, 66.dp * density.fontScale.coerceAtLeast(1f))
-                      val selected = tabs.indexOfFirst { it.key==current }
-                      val left = with(density){ (slot * selected - (maxWidth-slot)/2).roundToPx().coerceAtLeast(0) }
-                      LaunchedEffect(selected,left,scroll.maxValue) {
-                          if(selected>=0 && scroll.maxValue>0 && scroll.maxValue<Int.MAX_VALUE) {
-                              if(motion)scroll.animateScrollTo(left.coerceAtMost(scroll.maxValue))
-                              else scroll.scrollTo(left.coerceAtMost(scroll.maxValue))
-                          }
-                      }
-                      Row(Modifier.fillMaxWidth().horizontalScroll(scroll).selectableGroup()) {
-                          tabs.forEachIndexed { index, tab ->
-                              key(tab.key) {
-                                  val active = tab.key==current
-                                  val hero = index==2 && tabs.size==5
-                                  val extent by animateFloatAsState(if(active)1f else 0f,
-                                      animationSpec=tween(if(motion)175 else 0),label="destination")
-                                  Column(
-                                      Modifier.width(slot).heightIn(min=60.dp).testTag(tag+tab.key)
-                                          .selectable(active,enabled=tab.enabled,role=Role.Tab){
-                                              if(tab.enabled)choose(tab.key)
-                                          }.semantics { contentDescription=tab.label },
-                                      horizontalAlignment=Alignment.CenterHorizontally
-                                  ) {
-                                      Box(Modifier.width(38.dp*extent).height(3.dp).background(ink))
-                                      Box(Modifier.padding(top=4.dp).size(46.dp,32.dp)
-                                          .clip(RoundedCornerShape(16.dp))
-                                          .background(when{ !tab.enabled->ink.copy(alpha=.08f)
-                                              hero->mandarin
-                                              else->Color.Transparent }),contentAlignment=Alignment.Center){
-                                          CompositionLocalProvider(LocalContentColor provides
-                                              if(!tab.enabled)ink.copy(alpha=.58f) else if(hero)Color.Black else ink) {
-                                              Box(Modifier.clearAndSetSemantics{}) { icon(tab.key,active) }
-                                          }
-                                      }
-                                      Text(tab.short,Modifier.padding(horizontal=2.dp,vertical=3.dp).clearAndSetSemantics{},
-                                          color=if(tab.enabled)ink else ink.copy(alpha=.68f),
-                                          style=MaterialTheme.typography.labelMedium,
-                                          fontWeight=if(active)FontWeight.Bold else FontWeight.Normal,
-                                          textAlign=TextAlign.Center,letterSpacing=0.sp)
-                                  }
-                              }
-                          }
-                      }
-                  }
-              }
-          }
-          
-          @Composable internal fun EditionTitle(eyebrow:String,title:String,detail:String="",modifier:Modifier=Modifier){
-              Column(modifier.fillMaxWidth().padding(vertical=10.dp).semantics(mergeDescendants=true){heading()}) {
-                  Row(verticalAlignment=Alignment.CenterVertically){
-                      Box(Modifier.size(23.dp,4.dp).background(mandarin))
-                      if(eyebrow.isNotBlank())Text(eyebrow,Modifier.padding(start=10.dp),style=MaterialTheme.typography.labelLarge)
-                  }
-                  Text(title,Modifier.padding(top=4.dp),style=MaterialTheme.typography.headlineMedium,
-                      fontWeight=FontWeight.Bold,color=MaterialTheme.colorScheme.onSurface)
-                  if(detail.isNotBlank()&&detail!=title)Text(detail,style=MaterialTheme.typography.bodyLarge)
-              }
-          }
-          
-          /** Same layout in the customer menu and in the editor. An absent price
-           * stays absent. The renderer does not infer stock from a draft. */
-          @Composable internal fun EditionDish(
-              name:String, section:String, price:String?, detail:String,
-              photo:@Composable ()->Unit={}, footer:@Composable ()->Unit={}
-          ){
-              Column(Modifier.fillMaxWidth().testTag("edition-dish")){
-                  HorizontalDivider()
-                  Column(Modifier.padding(vertical=12.dp).semantics(mergeDescendants=true){heading()}){
-                      if(section.isNotBlank())Text(section,style=MaterialTheme.typography.labelLarge)
-                      BoxWithConstraints(Modifier.fillMaxWidth()){
-                          val large = LocalDensity.current.fontScale>=1.35f || maxWidth<320.dp || (price?.length?:0)>13
-                          if(large) {
-                              Column {
-                                  Text(name,style=MaterialTheme.typography.headlineSmall)
-                                  if(price!=null)Text(price,style=MaterialTheme.typography.titleMedium)
-                              }
-                          }else Row(verticalAlignment=Alignment.CenterVertically){
-                              Text(name,Modifier.weight(1f).padding(end=12.dp),style=MaterialTheme.typography.headlineSmall)
-                              if(price!=null)Text(price,style=MaterialTheme.typography.titleMedium)
-                          }
-                      }
-                      if(detail.isNotBlank())Text(detail,Modifier.padding(top=4.dp),style=MaterialTheme.typography.bodyMedium)
-                  }
-                  photo()
-                  footer()
-              }
-          }
-          
-          @Composable internal fun EditionLine(title:String,summary:String="",enabled:Boolean=true,open:()->Unit){
-              Column(Modifier.fillMaxWidth()){
-                  HorizontalDivider()
-                  Row(Modifier.fillMaxWidth().heightIn(min=60.dp).clickable(enabled=enabled,role=Role.Button,onClick=open)
-                      .padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
-                      Text(title,Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
-                      if(summary.isNotEmpty())Text(summary,Modifier.padding(start=6.dp),style=MaterialTheme.typography.labelLarge)
-                      Text(if(androidx.compose.ui.platform.LocalLayoutDirection.current==LayoutDirection.Rtl)"‹" else "›",
-                          Modifier.padding(start=12.dp).clearAndSetSemantics{},style=MaterialTheme.typography.headlineSmall)
-                  }
-              }
-          }
-          KT
-          cat >src/main/java/ZippleMenuBook.kt <<'KT'
-          package cm.naxa.zipple
-          
-          import androidx.compose.animation.animateColorAsState
-          import androidx.compose.animation.core.*
-          import androidx.compose.foundation.*
-          import androidx.compose.foundation.layout.*
-          import androidx.compose.foundation.selection.selectable
-          import androidx.compose.foundation.selection.selectableGroup
-          import androidx.compose.material3.*
-          import androidx.compose.runtime.*
-          import androidx.compose.ui.Alignment
-          import androidx.compose.ui.Modifier
-          import androidx.compose.ui.graphics.graphicsLayer
-          import androidx.compose.ui.platform.LocalDensity
-          import androidx.compose.ui.platform.testTag
-          import androidx.compose.ui.semantics.*
-          import androidx.compose.ui.text.font.FontWeight
           import androidx.compose.ui.unit.dp
-          import java.text.Normalizer
-          import java.util.Locale
-          import kotlinx.coroutines.flow.collect
-          import kotlinx.coroutines.launch
           
-          /** A projection of an offer, with no transport, account, price rule or persisted draft. */
-          internal data class MenuLine(
-              val id:String,val title:String,val group:String,val detail:String,val xaf:Long?,
-              val suspended:Boolean=false,val left:Int?=null,val revision:List<String> = emptyList()
+          /** Presentation only. The caller rechecks the original site and context at tap time.
+           * No address is saved, sent to accessibility, probed or opened during composition. */
+          @Composable internal fun VenueMenuLink(
+              en:Boolean,ar:Boolean,services:Boolean,enabled:Boolean,destination:()->Uri?
           ){
-              val searchable=menuTerms("$title $group $detail")
-              val amount get()=xaf?.takeIf{it>0}?.let{"$it FCFA"}
-          }
-          internal fun menuTerms(value:String):String=Normalizer.normalize(value,Normalizer.Form.NFKD)
-              .lowercase(Locale.ROOT).replace(Regex("[\\p{M}ـ]"),"")
-              .replace(Regex("[^\\p{L}\\p{N}]+")," ").trim()
-          
-          internal fun matchesMenu(query:String):(MenuLine)->Boolean {
-              val words=menuTerms(query).split(' ').filter{it.isNotEmpty()}
-              return {row->words.all{row.searchable.contains(it)}}
-          }
-          
-          /** Private to the active composition. Never store the editor in saved-state bundles. */
-          internal class MenuScratch {
-              private val fields=mutableStateMapOf<String,String>()
-              fun read(key:String,fallback:String)=fields[key]?:fallback
-              fun write(key:String,value:String){fields[key]=value}
-              fun clear(){fields.clear()}
-              fun removePrefix(prefix:String){fields.keys.filter{it.startsWith(prefix)}.forEach{fields.remove(it)}}
-              val edited get()=fields.isNotEmpty()
-          }
-          internal val LocalMenuScratch=compositionLocalOf<MenuScratch?>{null}
-          
-          internal enum class MenuPane(val tag:String){ SHOW("overview"), EDIT("menu"), NEW("new") }
-          
-          @Composable internal fun MenuPaneBar(
-              active:MenuPane,create:Boolean,en:Boolean,ar:Boolean,enabled:Boolean,
-              choose:(MenuPane)->Unit
-          ){
-              val motion=editionMotion()
-              val ink=MaterialTheme.colorScheme.onSurface
-              val density=LocalDensity.current
-              BoxWithConstraints(Modifier.fillMaxWidth()) {
-                  val compact=maxWidth<330.dp || density.fontScale>1.25f
-                  val tabs=MenuPane.entries.filter{it!=MenuPane.NEW||create}
-                  val segment:@Composable (MenuPane,Modifier)->Unit={pane,mod->
-                      val label=when(pane){
-                          MenuPane.SHOW->if(ar)"معاينة" else if(en)"Preview" else "Aperçu"
-                          MenuPane.EDIT->if(ar)"تعديل" else if(en)"Edit" else "Modifier"
-                          MenuPane.NEW->if(ar)"إضافة" else if(en)"Create" else "Créer"
-                      }
-                      val selected=pane==active
-                      val line by animateColorAsState(if(selected)mandarin else ink.copy(alpha=.16f),
-                          tween(if(motion)160 else 0),label="section")
-                      Column(mod.heightIn(min=52.dp).testTag("venue-"+pane.tag)
-                          .selectable(selected,enabled=enabled,role=Role.Tab){ if(!selected)choose(pane) },
-                          horizontalAlignment=Alignment.CenterHorizontally){
-                          Text(label,style=MaterialTheme.typography.titleSmall,color=ink,
-                              fontWeight=if(selected)FontWeight.Bold else FontWeight.Normal,
-                              modifier=Modifier.padding(horizontal=6.dp,vertical=12.dp))
-                          Box(Modifier.fillMaxWidth().height(3.dp).background(line))
-                      }
-                  }
-                  if(compact)Column(Modifier.fillMaxWidth().selectableGroup()){
-                      tabs.forEach{segment(it,Modifier.fillMaxWidth())}
-                  }else Row(Modifier.fillMaxWidth().selectableGroup()){
-                      tabs.forEach{segment(it,Modifier.weight(1f))}
-                  }
-              }
-          }
-          
-          /** The selection is by current data identity. A displaced or ambiguous row never opens another item. */
-          @Composable internal fun MenuBook(
-              lines:List<MenuLine>,en:Boolean,ar:Boolean,create:Boolean,enabled:Boolean,
-              search:@Composable (String,(String)->Unit)->Unit,
-              categories:@Composable (List<Pair<String,String>>,String,(String)->Unit)->Unit,
-              render:@Composable (MenuLine,()->Unit)->Unit,
-              edit:@Composable (MenuLine)->Unit,
-              add:@Composable ()->Unit
-          ){
-              fun t(fr:String,eng:String,arabic:String)=if(ar)arabic else if(en)eng else fr
-              var pane by remember{mutableStateOf(MenuPane.SHOW)}
-              var selected by remember{mutableStateOf<String?>(null)}
-              var query by remember{mutableStateOf("")}
-              var chosen by remember{mutableStateOf("")}
-              var limit by remember{mutableIntStateOf(6)}
-              val selectedLine=lines.singleOrNull{it.id.isNotBlank() && it.id==selected}
-              val active=if(!create&&pane==MenuPane.NEW)MenuPane.SHOW else pane
-              val writing=active==MenuPane.NEW||active==MenuPane.EDIT&&selectedLine!=null
-              var discard by remember{mutableStateOf(false)}
-              val scratch=remember(active,selected){MenuScratch()}
-              val baseline=remember(active,selected){selectedLine}
-              val replaced=baseline!=null && (baseline.copy(left=null)!=selectedLine?.copy(left=null))
-              val focus=androidx.compose.ui.platform.LocalFocusManager.current
-              fun move(next:MenuPane,id:String?=null){
-                  focus.clearFocus()
-                  selected=id
-                  pane=next
-                  discard=false
-              }
-              fun closeEditor(){
+              fun t(fr:String,english:String,arabic:String)=if(ar)arabic else if(en)english else fr
+              val context=LocalContext.current
+              val label=if(services)t("Services de l’établissement","Venue services","خدمات المنشأة")
+                  else t("Ouvrir la carte sur le site ZippLe","Open menu on the ZippLe website","فتح القائمة على موقع ZippLe")
+              var failed by remember(services,enabled){mutableStateOf(false)}
+              val explanation=if(services)t(
+                  "Consultez le Wi-Fi invité et les liens que l’établissement propose sur sa carte en ligne.",
+                  "View guest Wi-Fi and any links the venue offers on its online menu.",
+                  "اطّلع على شبكة الضيوف والروابط التي توفّرها المنشأة في قائمتها عبر الإنترنت.")
+                  else t("Le navigateur ouvre la carte de cet établissement. Les services proposés dépendent du lieu.",
+                      "The browser opens this venue’s menu. Services vary by location.",
+                      "يفتح المتصفح قائمة هذا المكان. تختلف الخدمات حسب الموقع.")
+              val tap:()->Unit={
                   if(enabled){
-                      if(scratch.edited)discard=true else move(MenuPane.SHOW)
+                      val address=destination()
+                      failed=address==null||!requestMenuView(context,address)
                   }
               }
-              val motion=editionMotion()
-              val intro=remember{Animatable(1f)}
-              LaunchedEffect(active,selected,motion){
-                  if(motion){intro.snapTo(0f);intro.animateTo(1f,tween(175))}
-                  else intro.snapTo(1f)
-              }
-              LaunchedEffect(selectedLine==null,create,pane) {
-                  if((selected!=null&&selectedLine==null)||(pane==MenuPane.NEW&&!create)) move(MenuPane.SHOW)
-              }
-              val drag=remember(active,selected){Animatable(0f)}
-              val scope=rememberCoroutineScope()
-              val liveClose by rememberUpdatedState<()->Unit>({closeEditor()})
-              val currentDraft by rememberUpdatedState(scratch)
-              val currentMotion by rememberUpdatedState(motion)
-              if(writing){
-                  androidx.activity.compose.PredictiveBackHandler(enabled=!discard){ events->
-                      val start=currentDraft
-                      try{
-                          events.collect{edge->
-                              val sign=if(edge.swipeEdge==androidx.activity.BackEventCompat.EDGE_RIGHT)-1f else 1f
-                              if(enabled&&currentMotion)drag.snapTo(sign*edge.progress.coerceIn(0f,1f))
-                          }
-                          if(start===currentDraft)liveClose()
-                      }finally{
-                          scope.launch{drag.animateTo(0f,tween(if(currentMotion)135 else 0))}
-                      }
-                  }
-                  TextButton({closeEditor()},enabled=enabled,modifier=Modifier.heightIn(min=48.dp).testTag("book-back")){
-                      Text(t("Retour à la carte","Back to menu","العودة إلى القائمة"))
-                  }
-                  if(discard)AlertDialog(onDismissRequest={discard=false},
-                      title={Text(t("Quitter la fiche ?","Leave the editor?","مغادرة التحرير؟"))},
-                      text={Text(t("Les modifications non enregistrées seront perdues.","Unsaved changes will be lost.","ستفقد التغييرات غير المحفوظة."))},
-                      dismissButton={TextButton({discard=false},Modifier.testTag("book-keep")){
-                          Text(t("Continuer la saisie","Keep editing","متابعة التحرير"))
-                      }},
-                      confirmButton={TextButton({scratch.clear();move(MenuPane.SHOW)},Modifier.testTag("book-discard"),enabled=enabled){
-                          Text(t("Abandonner les modifications","Discard changes","تجاهل التغييرات"))
-                      }})
-              }else MenuPaneBar(active,create,en,ar,enabled,{move(it)})
-          
-              Column(Modifier.fillMaxWidth().testTag("book-body").graphicsLayer{
-                  val progress=if(motion)drag.value else 0f
-                  translationX=progress*26.dp.toPx()
-                  scaleX=1f-kotlin.math.abs(progress)*.035f
-                  scaleY=scaleX
-                  alpha=.87f+.13f*intro.value
-                  translationY=(1f-intro.value)*6.dp.toPx()
-              },verticalArrangement=Arrangement.spacedBy(8.dp)){
-                  if(writing){
-                      CompositionLocalProvider(LocalMenuScratch provides scratch){
-                          if(replaced){
-                              Text(t("Cette fiche a changé. Revenez à la carte pour lire sa dernière version.",
-                                  "This item changed. Go back to the menu to see its latest version.",
-                                  "تغيّر هذا الصنف. ارجع إلى القائمة لمراجعة أحدث نسخة."),
-                                  Modifier.semantics{liveRegion=LiveRegionMode.Assertive},color=MaterialTheme.colorScheme.error)
-                          }else if(active==MenuPane.NEW){
-                              EditionTitle(t("Carte","Menu","القائمة"),t("Nouvel article","New item","صنف جديد"))
-                              add()
-                          }else if(selectedLine!=null)key(selectedLine.id){
-                              EditionTitle(t("Modifier","Edit","تعديل"),selectedLine.title,selectedLine.amount.orEmpty())
-                              edit(selectedLine)
-                          }
-                      }
-                  }else{
-                      val groups=lines.map{it.group}.distinct()
-                      val actual=chosen.takeIf{key->groups.any{"g:"+it==key}}.orEmpty()
-                      val matches=remember(query){matchesMenu(query)}
-                      val shown=lines.filter{(actual.isEmpty()||actual=="g:"+it.group)&&matches(it)}
-                      search(query){query=it.take(90);limit=6}
-                      if(groups.size>1)categories(
-                          listOf("" to t("Tout","All","الكل"))+groups.map{"g:"+it to it.ifBlank{t("Sans catégorie","Uncategorized","بلا فئة")}},
-                          actual){chosen=it;limit=6}
-                      if(shown.isEmpty()){
-                          Text(if(lines.isEmpty())t("La carte est vide.","The menu is empty.","القائمة فارغة.")
-                              else t("Aucun article ne correspond.","No matching items.","لا توجد أصناف مطابقة."),
-                              Modifier.semantics{liveRegion=LiveRegionMode.Polite})
-                          if(lines.isNotEmpty())TextButton({query="";chosen="";limit=6},Modifier.testTag("book-clear")){
-                              Text(t("Voir toute la carte","Show full menu","عرض القائمة كاملة"))
-                          }
-                      }else{
-                          Text(t("Articles","Items","الأصناف")+" · "+shown.size,
-                              Modifier.semantics{liveRegion=LiveRegionMode.Polite},style=MaterialTheme.typography.labelLarge)
-                          val counts=lines.groupingBy{it.id}.eachCount()
-                          shown.take(limit).forEachIndexed{index,line->
-                              val unique=line.id.isNotBlank()&&counts[line.id]==1
-                              key(line.id,if(unique)0 else index) {
-                                  val open:()->Unit={if(enabled&&unique)move(MenuPane.EDIT,line.id)}
-                                  if(active==MenuPane.EDIT)EditionLine(line.title,line.amount.orEmpty(),enabled&&unique,open)
-                                  else if(unique)render(line,open)
-                                  else Text(t("Actualisez la carte avant de modifier cet article.","Refresh the menu before editing this item.","حدّث القائمة قبل تعديل هذا الصنف."))
-                              }
-                          }
-                          if(shown.size>limit)TextButton({limit+=6},Modifier.heightIn(min=48.dp).testTag("book-more")){
-                              Text(t("Afficher la suite","Show more","عرض المزيد"))
-                          }
-                      }
-                  }
-              }
-          }
-          KT
-          cat >src/main/java/ZippleMenuComposer.kt <<'KT'
-          package cm.naxa.zipple
-          
-          import androidx.compose.foundation.layout.*
-          import androidx.compose.foundation.text.KeyboardOptions
-          import androidx.compose.material3.*
-          import androidx.compose.runtime.*
-          import androidx.compose.ui.Modifier
-          import androidx.compose.ui.platform.testTag
-          import androidx.compose.ui.semantics.*
-          import androidx.compose.ui.text.input.KeyboardType
-          import androidx.compose.ui.unit.dp
-          
-          /** Present just the offer being edited. No data is committed from the preview. */
-          @Composable internal fun MenuDraftPreview(
-              name:String,price:Int?,category:String,description:String,state:String,en:Boolean,ar:Boolean,
-              illustration:@Composable ()->Unit
-          ){
-              fun t(fr:String,english:String,arabic:String)=if(ar)arabic else if(en)english else fr
-              val display=price?.takeIf{it>0}?.let{"$it FCFA"}
-              Column(Modifier.fillMaxWidth().testTag("venue-preview")){
-                  Text(t("Aperçu avant confirmation","Preview before confirmation","معاينة قبل التأكيد"),
-                      Modifier.padding(vertical=8.dp).semantics{heading()},style=MaterialTheme.typography.titleMedium)
-                  EditionDish(name.ifBlank{t("Nom à compléter","Enter a name","أدخل الاسم")},category,display,description,photo=illustration){
-                      if(display==null)Text(t("Indiquez un prix supérieur à zéro.","Enter a price above zero.","أدخل سعراً أكبر من صفر."),
-                          color=MaterialTheme.colorScheme.error)
-                      if(state.isNotBlank())Text(state,style=MaterialTheme.typography.bodyMedium)
-                  }
+              Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                  val mod=Modifier.fillMaxWidth().heightIn(min=52.dp).testTag(if(services)"guest-services" else "guest-browser")
+                  if(services)OutlinedButton(tap,mod,enabled=enabled){ Text(label) }
+                  else Button(tap,mod,enabled=enabled){ Text(label) }
+                  Text(explanation,style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurface)
+                  if(failed)Text(t("Ouverture impossible. Vérifiez le lien et la disponibilité de votre navigateur.",
+                      "Can’t open the menu. Check the link and your browser.",
+                      "تعذّر فتح القائمة. تحقّق من الرابط ومن توفر المتصفح."),
+                      Modifier.testTag("guest-link-error").semantics{liveRegion=LiveRegionMode.Assertive},
+                      color=MaterialTheme.colorScheme.error)
               }
           }
           
-          @Composable internal fun MenuCreation(
-              en:Boolean,ar:Boolean,enabled:Boolean,station:@Composable ()->String,
-              stationLabel:(String)->String,illustration:@Composable (String)->Unit,
-              review:(String,String,Int,Int)->Unit
-          ){
-              val memory=checkNotNull(LocalMenuScratch.current)
-              fun t(fr:String,english:String,arabic:String)=if(ar)arabic else if(en)english else fr
-              val name=memory.read("/name","")
-              val amount=memory.read("/price","")
-              val quantity=memory.read("/qty","")
-              val xaf=amount.trim().toIntOrNull()?.takeIf{it>0}
-              val qty=quantity.trim().toIntOrNull()?.takeIf{it>=0}
-              val moneyError=t("Indiquez un prix supérieur à zéro.","Enter a price above zero.","أدخل سعراً أكبر من صفر.")
-              val countError=t("Indiquez une quantité entière, à partir de zéro.","Enter a whole quantity of zero or more.","أدخل عدداً صحيحاً لا يقل عن صفر.")
-              val firstQty=t("Quantité initiale","Opening quantity","الكمية الأولية")
-              OutlinedTextField(name,{if(it.length<=160)memory.write("/name",it)},
-                  label={Text(t("Nom","Name","الاسم"))},enabled=enabled,singleLine=true,
-                  modifier=Modifier.fillMaxWidth().testTag("venue-name"))
-              val chosen=station()
-              val priceInvalid=amount.isNotEmpty()&&xaf==null
-              val countInvalid=quantity.isNotEmpty()&&qty==null
-              OutlinedTextField(amount,{if(it.length<=80)memory.write("/price",it)},
-                  label={Text(t("Prix en FCFA","Price in FCFA","السعر بالفرنك الإفريقي"))},
-                  enabled=enabled,isError=priceInvalid,singleLine=true,
-                  keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),
-                  modifier=Modifier.fillMaxWidth().testTag("venue-price").semantics{if(priceInvalid)error(moneyError)})
-              OutlinedTextField(quantity,{if(it.length<=80)memory.write("/qty",it)},
-                  label={Text(firstQty)},enabled=enabled,isError=countInvalid,singleLine=true,
-                  keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),
-                  modifier=Modifier.fillMaxWidth().testTag("venue-qty").semantics{if(countInvalid)error(countError)})
-              if(countInvalid)Text(countError,Modifier.semantics{liveRegion=LiveRegionMode.Polite},color=MaterialTheme.colorScheme.error)
-              val title=name.trim()
-              MenuDraftPreview(title,xaf,stationLabel(chosen),"",qty?.let{firstQty+" · "+it}.orEmpty(),en,ar){illustration(title)}
-              Button(onClick={
-                  if(enabled&&title.isNotEmpty()&&xaf!=null&&qty!=null)review(title,chosen,xaf,qty)
-              },enabled=enabled&&title.isNotEmpty()&&xaf!=null&&qty!=null,
-                  modifier=Modifier.fillMaxWidth().heightIn(min=52.dp).testTag("venue-menu_add")){
-                  Text(t("Ajouter à la carte","Add to menu","إضافة إلى القائمة"))
-              }
+          private fun requestMenuView(context:Context,link:Uri):Boolean{
+              if(link.scheme!="https"||link.host.isNullOrBlank()||link.userInfo!=null||link.port!=-1)return false
+              return try{
+                  context.startActivity(Intent(Intent.ACTION_VIEW,link).addCategory(Intent.CATEGORY_BROWSABLE))
+                  true
+              }catch(_:ActivityNotFoundException){false}
+              catch(_:SecurityException){false}
           }
           KT
           mkdir -p src/test/java
-          cat >src/test/java/CreationTest.kt <<'TEST'
+          cat >src/test/java/LinkTest.kt <<'TEST'
           package cm.naxa.zipple
-          import androidx.activity.BackEventCompat
-          import androidx.activity.OnBackPressedDispatcher
-          import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+          import android.content.ActivityNotFoundException
+          import android.content.ContextWrapper
+          import android.content.Intent
+          import android.net.Uri
           import androidx.compose.foundation.*
           import androidx.compose.foundation.layout.*
           import androidx.compose.material3.*
           import androidx.compose.runtime.*
           import androidx.compose.ui.Modifier
           import androidx.compose.ui.platform.*
+          import androidx.compose.ui.semantics.*
           import androidx.compose.ui.unit.*
           import androidx.compose.ui.test.*
           import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -586,101 +204,96 @@ jobs:
           
           @org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
           @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
-          @org.robolectric.annotation.Config(sdk=[26,35],qualifiers="w375dp-h812dp-mdpi")
-          class CreationTest {
+          @org.robolectric.annotation.Config(sdk=[26,35],qualifiers="w350dp-h740dp-mdpi")
+          class LinkTest {
               @get:Rule val ui=createComposeRule()
-              private lateinit var back:OnBackPressedDispatcher
-              private var active by mutableStateOf(true)
-              private val reviews=mutableListOf<String>()
-              private fun tag(s:String)=ui.onNodeWithTag(s)
-              private fun tap(s:String){tag(s).performScrollTo().performClick();ui.waitForIdle()}
-              private fun enter(s:String,value:String){tag(s).performScrollTo().performTextReplacement(value);ui.waitForIdle()}
-              private fun set(lang:String="fr"){
-                  val ar=lang=="ar"
+              private val web=Uri.parse("https://example.invalid/#sample")
+              private var address:Uri?=web
+              private var enabled by mutableStateOf(true)
+              private var mode=0
+              private var taps=0
+              private val requests=mutableListOf<Intent>()
+              private fun render(lang:String,services:Boolean){
                   ui.setContent {
-                      back=checkNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
-                      CompositionLocalProvider(LocalDensity provides Density(1f,if(ar)2f else 1f),
-                              LocalLayoutDirection provides if(ar)LayoutDirection.Rtl else LayoutDirection.Ltr){
-                          MaterialTheme(colorScheme=if(ar)darkColorScheme() else lightColorScheme()){
-                              Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                                  MenuBook(emptyList(),lang=="en",ar,true,active,
-                                      search={_,_->},categories={_,_,_->},render={_,_->},edit={},
-                                      add={
-                                          MenuCreation(lang=="en",ar,active,station={"X"},stationLabel={"Station"},illustration={}){name,station,price,qty->
-                                              reviews.add(listOf(name,station,price,qty).joinToString("|"))
-                                          }
-                                      })
+                      val parent=LocalContext.current
+                      val sink=remember(parent){object:ContextWrapper(parent){
+                          override fun startActivity(intent: Intent) {
+                              when(mode){
+                                  1->throw ActivityNotFoundException()
+                                  2->throw SecurityException()
+                                  else->requests+=intent
+                              }
+                          }
+                      }}
+                      val rtl=lang=="ar"
+                      CompositionLocalProvider(LocalContext provides sink, LocalDensity provides Density(1f,2f),
+                          LocalLayoutDirection provides if(rtl) LayoutDirection.Rtl else LayoutDirection.Ltr){
+                          MaterialTheme(colorScheme=if(rtl)darkColorScheme() else lightColorScheme()){
+                              Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())){
+                                  VenueMenuLink(lang=="en",rtl,services,enabled){taps++;address}
                               }
                           }
                       }
                   }
-                  tap("venue-new")
-                  tag("venue-menu_add").assertIsNotEnabled()
+                  ui.waitForIdle()
+                  assertEquals(0,taps)
               }
-              @Test fun checkBeforeReview(){
-                  set()
-                  enter("venue-name","  Ndolé  ")
-                  enter("venue-price","-1")
-                  enter("venue-qty","1.5")
-                  tag("venue-menu_add").assertIsNotEnabled()
-                  ui.onNodeWithText("Indiquez une quantité entière",substring=true).assertExists()
-                  enter("venue-price","2147483648")
-                  enter("venue-qty","0")
-                  tag("venue-menu_add").assertIsNotEnabled()
-                  enter("venue-price","3100")
-                  ui.onNodeWithText("3100 FCFA").assertExists()
-                  ui.onNodeWithText("Quantité initiale · 0").assertExists()
-                  ui.runOnIdle{active=false}
-                  tag("venue-menu_add").assertIsNotEnabled()
-                  tag("venue-name").assertIsNotEnabled()
-                  assertTrue(reviews.isEmpty())
-                  ui.runOnIdle{active=true}
-                  tap("venue-menu_add")
-                  assertEquals(listOf("Ndolé|X|3100|0"),reviews)
+              private fun button(id:String="guest-browser")=ui.onNodeWithTag(id)
+              private fun failure()=button("guest-link-error")
+              private fun verify(){
+                  val action=requests.single()
+                  assertEquals(Intent.ACTION_VIEW,action.action)
+                  assertEquals(web,action.data)
+                  assertTrue(action.hasCategory(Intent.CATEGORY_BROWSABLE))
+                  assertNull(action.component)
+                  assertNull(action.extras)
+                  assertNull(action.getPackage())
+                  assertNull(action.clipData)
+                  assertEquals(0,action.flags)
               }
-              @Test fun largeTextRtlReview(){
-                  set("ar")
-                  enter("venue-name","سمك مشوي")
-                  enter("venue-price","٢٥٠٠")
-                  enter("venue-qty","٣")
-                  ui.onNodeWithText("2500 FCFA").performScrollTo().assertIsDisplayed()
-                  tag("venue-menu_add").performScrollTo().assertIsDisplayed()
-                  tap("venue-menu_add")
-                  assertEquals(listOf("سمك مشوي|X|2500|3"),reviews)
+              @Test fun qrEntry(){
+                  enabled=false
+                  render("fr",false)
+                  button().assertIsNotEnabled()
+                  ui.runOnIdle{enabled=true}
+                  assertEquals(0,taps)
+                  button().assertHasClickAction().assertIsDisplayed().performClick()
+                  assertEquals(1,taps)
+                  verify()
+                  failure().assertDoesNotExist()
+                  ui.onNodeWithText("#sample",substring=true).assertDoesNotExist()
               }
-              @Test fun abandonByBackOnlyAfterConsent(){
-                  set("en")
-                  enter("venue-name","Chef")
-                  ui.runOnIdle{back.onBackPressed()}
-                  ui.onNodeWithText("Leave the editor?").assertIsDisplayed()
-                  tag("book-keep").performClick()
-                  tag("venue-name").assertTextContains("Chef")
-                  ui.runOnIdle{back.onBackPressed()}
-                  tag("book-discard").performClick()
-                  tag("venue-name").assertDoesNotExist()
-                  tag("venue-overview").assertIsSelected()
-                  assertTrue(reviews.isEmpty())
-              }
-              @org.robolectric.annotation.Config(sdk=[35],qualifiers="w375dp-h812dp-mdpi")
-              @Test fun cancelFromBothEdges(){
-                  set()
-                  enter("venue-name","Plat")
-                  for(edge in listOf(BackEventCompat.EDGE_LEFT,BackEventCompat.EDGE_RIGHT)){
-                      val baseline=tag("book-body").fetchSemanticsNode().boundsInRoot
-                      ui.runOnIdle{back.dispatchOnBackStarted(BackEventCompat(0f,0f,0f,edge))}
-                      ui.waitForIdle()
-                      ui.runOnIdle{back.dispatchOnBackProgressed(BackEventCompat(0f,0f,.7f,edge))}
-                      ui.waitForIdle()
-                      val during=tag("book-body").fetchSemanticsNode().boundsInRoot
-                      println("sdk=35 edge="+edge+" left="+baseline.left+".."+during.left+" right="+baseline.right+".."+during.right)
-                      assertTrue(if(edge==BackEventCompat.EDGE_LEFT)during.left>baseline.left else during.right<baseline.right)
-                      ui.runOnIdle{back.dispatchOnBackCancelled()}
-                      ui.waitForIdle()
-                      assertEquals(baseline,tag("book-body").fetchSemanticsNode().boundsInRoot)
-                      tag("book-keep").assertDoesNotExist()
-                      tag("venue-name").assertTextContains("Plat")
+              @Test fun samePageStaleOrUnusable(){
+                  render("en",true)
+                  val go=button("guest-services")
+                  go.assertTextContains("Venue services").assertIsDisplayed()
+                  for(entry in listOf(null,"http://example.invalid/","content://example.invalid/","https://example.invalid:99/")){
+                      address=entry?.let{Uri.parse(it)}
+                      go.performClick()
+                      failure().assertExists()
+                      assertTrue(requests.isEmpty())
                   }
-                  assertTrue(reviews.isEmpty())
+                  ui.runOnIdle{enabled=false}
+                  go.assertIsNotEnabled()
+                  failure().assertDoesNotExist()
+                  assertEquals(4,taps)
+              }
+              @Test fun rtlLargeTypeAccessibleRecovery(){
+                  render("ar",true)
+                  val go=button("guest-services")
+                  go.assertTextContains("خدمات المنشأة").assertHasClickAction()
+                  for(m in listOf(1,2)){
+                      mode=m
+                      go.performScrollTo().assertIsDisplayed().performClick()
+                      failure().performScrollTo().assertIsDisplayed()
+                          .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion,LiveRegionMode.Assertive))
+                      assertTrue(requests.isEmpty())
+                  }
+                  mode=0
+                  go.performScrollTo().performClick()
+                  verify()
+                  assertEquals(3,taps)
+                  failure().assertDoesNotExist()
               }
           }
           TEST
@@ -703,7 +316,7 @@ jobs:
            for c in r.findall("testcase"):
             error=c.find('failure')
             print(c.get('name'),"OK" if error is None else (error.get('message') or "")[:220])
-            if error is not None:print([x.strip() for x in (error.text or '').splitlines() if 'CreationTest.kt' in x or 'Caused by:' in x][:3])
+            if error is not None:print([x.strip() for x in (error.text or '').splitlines() if 'LinkTest.kt' in x or 'Caused by:' in x][:3])
           PY
           if [ "$result" != 0 ];then tail -28 log |cut -c1-210; fi
           exit "$result"
