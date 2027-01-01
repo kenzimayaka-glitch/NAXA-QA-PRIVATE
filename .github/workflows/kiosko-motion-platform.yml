@@ -88,7 +88,7 @@ jobs:
           }
           END
           mkdir poms
-          echo android.useAndroidX=true > gradle.properties
+          printf '%s\n' android.useAndroidX=true 'org.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8' kotlin.compiler.execution.strategy=in-process > gradle.properties
           cat > src/main/java/lab/example/Screen.kt <<'END'
           package lab.example
           import androidx.compose.runtime.Composable
@@ -100,12 +100,22 @@ jobs:
               NavDisplay(backStack=listOf(Page("test")), onBack={}, entryProvider={ k -> NavEntry(k, contentKey=k.id){ Text(k.id) } })
           }
           END
-          ./gradle-9.9.4/bin/gradle --no-daemon --max-workers=2 inventory assembleRelease dependencies --configuration releaseRuntimeClasspath > build.log 2>&1 || { tail -60 build.log; exit 1; }
+          status=0
+          ./gradle-9.9.4/bin/gradle --no-daemon --max-workers=2 inventory assembleRelease dependencies --configuration releaseRuntimeClasspath > build.log 2>&1 || status=$?
           python3 - <<'PY'
           import pathlib,hashlib,xml.etree.ElementTree as et
           for p in sorted(pathlib.Path('poms').iterdir()):
               b=p.read_bytes()
               a=et.fromstring(b)
               print('LICENSE',p.name,hashlib.sha256(b).hexdigest(),','.join((x.text or '').strip() for x in a.findall('./{*}licenses/{*}license/{*}url')))
+          PY
+          if [ "$status" != 0 ]; then grep -E '(^e: |ERROR:|^Caused by:|OutOfMemoryError)' build.log | head -20 || true; tail -35 build.log; exit "$status"; fi
+          python3 - <<'PY'
+          import pathlib,hashlib,zipfile,io
+          for f in pathlib.Path.home().glob('.gradle/caches/modules-2/files-2.1/androidx.*/*/*/*/*.aar'):
+              if not (f.parts[-5].startswith('androidx.navigation3') or f.parts[-5].startswith('androidx.compose.animation')):continue
+              b=f.read_bytes()
+              names=zipfile.ZipFile(io.BytesIO(zipfile.ZipFile(io.BytesIO(b)).read('classes.jar'))).namelist()
+              print('ABI',f.name,hashlib.sha256(b).hexdigest(),len(names))
           PY
           grep -E 'navigation3-ui:|animation-core:|BUILD SUCCESSFUL' build.log | tail -10
