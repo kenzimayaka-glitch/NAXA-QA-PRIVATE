@@ -1,0 +1,323 @@
+name: Services folio • presentation only
+on:
+  push:
+    branches: ['ci/services-atelier-20270101']
+    paths: ['.github/workflows/services-folio-0101.yml']
+permissions: {}
+jobs:
+  day:
+    if: github.repository == 'kenzimayaka-glitch/NAXA-QA-PRIVATE' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Native layouts on API 26+ • no application or key
+        run: |
+          set -euo pipefail
+          cd "$(mktemp -d)"
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          sdkmanager 'platforms;android-37.2' 'build-tools;37.0.0' >/dev/null
+          dist=https://services.gradle.org/distributions/gradle-9.9.4-bin.zip
+          curl -fsSL "$dist" -o gradle.zip
+          printf '%s  gradle.zip\n' "$(curl -fsSL "$dist.sha256")" | sha256sum -c -
+          unzip -q gradle.zip
+          mkdir -p src/main/java/studio/day
+          echo '<manifest />' > src/main/AndroidManifest.xml
+          echo 'android.useAndroidX=true' > gradle.properties
+          echo 'org.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8' >>gradle.properties
+          cat >settings.gradle.kts <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name="Day"
+          EOF
+          cat >build.gradle.kts <<'EOF'
+          plugins {
+           id("com.android.library") version "9.7.0-alpha03"
+           id("org.jetbrains.kotlin.android") version "2.5.20-Beta1" apply false
+           id("org.jetbrains.kotlin.plugin.compose") version "2.5.20-Beta1"
+          }
+          android {
+           namespace="studio.day"
+           compileSdk { version=release(37) { minorApiLevel=2 } }
+           defaultConfig { minSdk=26 }
+           buildFeatures { compose=true }
+           testOptions { unitTests.isIncludeAndroidResources=true }
+          }
+          tasks.withType<Test>().configureEach {
+           maxHeapSize="2g"
+           systemProperty("robolectric.dependency.repo.url","https://repo.maven.apache.org/maven2")
+           testLogging { events("passed","failed","skipped"); showStandardStreams=true }
+          }
+          dependencies {
+           testImplementation("junit:junit:4.13.2")
+           testImplementation("org.robolectric:robolectric:4.16.1")
+           testImplementation("androidx.compose.ui:ui-test-junit4:1.14.0-alpha03")
+           debugImplementation("androidx.compose.ui:ui-test-manifest:1.14.0-alpha03")
+           testImplementation("androidx.test.ext:junit:1.4.0-alpha04")
+           implementation(platform("androidx.compose:compose-bom-alpha:2026.12.01"))
+           implementation("androidx.compose.material3:material3:1.6.0-alpha03")
+           implementation("androidx.activity:activity-compose:1.14.0-alpha03")
+           implementation("androidx.navigation3:navigation3-runtime:1.3.0-alpha07")
+           implementation("androidx.navigation3:navigation3-ui:1.3.0-alpha07")
+           implementation("androidx.compose.material3.adaptive:adaptive:1.4.0-alpha03")
+           implementation("androidx.lifecycle:lifecycle-runtime-compose:2.12.0-rc01")
+           implementation("androidx.savedstate:savedstate:1.6.0-rc01")
+           implementation("androidx.navigationevent:navigationevent-compose:1.2.0")
+           listOf("animation:animation","animation:animation-core","animation:animation-graphics","ui:ui","ui:ui-text","ui:ui-graphics","foundation:foundation","foundation:foundation-layout","runtime:runtime","runtime:runtime-saveable").forEach{
+              implementation("androidx.compose.$it:1.14.0-alpha03")
+           }
+          }
+          EOF
+          mkdir -p src/test/java/studio/day
+          cat >src/main/java/studio/day/Folio.kt <<'EOF'
+          package studio.day
+          
+          import android.animation.ValueAnimator
+          import android.view.accessibility.AccessibilityManager
+          import androidx.compose.foundation.background
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.foundation.lazy.*
+          import androidx.compose.material3.*
+          import androidx.compose.runtime.*
+          import androidx.compose.ui.*
+          import androidx.compose.ui.draw.clipToBounds
+          import androidx.compose.ui.graphics.graphicsLayer
+          import androidx.compose.ui.layout.layout
+          import androidx.compose.ui.platform.*
+          import androidx.compose.ui.semantics.*
+          import androidx.compose.ui.unit.*
+          
+          internal enum class Rhythm { Journal, Ledger, Editor, Directory, Reader }
+          internal val LocalScene = staticCompositionLocalOf<(@Composable BoxScope.() -> Unit)?> { null }
+          private val LocalBleed = compositionLocalOf { 0.dp }
+          private val LocalRhythm = compositionLocalOf { Rhythm.Reader }
+          private val LocalPosition = compositionLocalOf<LazyListState?> { null }
+          
+          @Composable
+          internal fun Folio(
+              modifier: Modifier,
+              rhythm: Rhythm,
+              state: LazyListState = rememberLazyListState(),
+              content: LazyListScope.() -> Unit
+          ) {
+              val scene = LocalScene.current
+              val density = LocalDensity.current
+              BoxWithConstraints(modifier.fillMaxSize().imePadding()) {
+                  val wide = maxWidth >= 840.dp && maxHeight >= 400.dp && density.fontScale <= 1.35f && scene != null
+                  val rail = if (wide) minOf(maxWidth * .34f, 416.dp) else 0.dp
+                  val column = if (rhythm == Rhythm.Ledger) 920.dp else 680.dp
+                  val gutter = maxOf(if(maxWidth < 340.dp) 14.dp else 20.dp, (maxWidth - rail - column) / 2)
+                  val gap = when (rhythm) {
+                      Rhythm.Journal -> 4.dp
+                      Rhythm.Directory -> 6.dp
+                      Rhythm.Ledger -> 10.dp
+                      Rhythm.Editor -> 18.dp
+                      Rhythm.Reader -> 16.dp
+                  }
+                  Row(Modifier.fillMaxSize()) {
+                      if (wide && scene != null) {
+                          Box(Modifier.width(rail).fillMaxHeight().clipToBounds().clearAndSetSemantics {},content=scene)
+                      }
+                      CompositionLocalProvider(
+                          LocalBleed provides gutter, LocalRhythm provides rhythm,
+                          LocalPosition provides state,
+                          LocalScene provides if (wide || maxHeight < 400.dp) null else scene
+                      ) {
+                          LazyColumn(
+                              Modifier.weight(1f).fillMaxHeight(), state = state,
+                              contentPadding = PaddingValues(start=gutter,end=gutter,bottom=32.dp),
+                              verticalArrangement = Arrangement.spacedBy(gap),content=content
+                          )
+                      }
+                  }
+              }
+          }
+          
+          @Composable
+          internal fun Chapter(title: String, description: String = "", modifier: Modifier = Modifier) {
+              val scene = LocalScene.current
+              val gutter = LocalBleed.current
+              val density = LocalDensity.current
+              val position = LocalPosition.current
+              val reader = LocalContext.current.getSystemService(AccessibilityManager::class.java)
+              val compact = density.fontScale >= 1.45f || LocalRhythm.current == Rhythm.Ledger
+              val ink=MaterialTheme.colorScheme.onSurface
+              Column(modifier.fillMaxWidth().padding(bottom=8.dp)) {
+                  if (scene != null && gutter > 0.dp) {
+                      Box(Modifier.layout { m,c ->
+                          val edge = gutter.roundToPx()
+                          val image=m.measure(c.copy(minWidth=c.maxWidth+2*edge,maxWidth=c.maxWidth+2*edge))
+                          layout(c.maxWidth,image.height){ image.place(-edge,0) }
+                      }.height(if(compact) 92.dp else 152.dp).clipToBounds().clearAndSetSemantics {}) {
+                          Box(Modifier.matchParentSize().graphicsLayer {
+                              if (position != null && ValueAnimator.areAnimatorsEnabled() &&
+                                  reader?.isTouchExplorationEnabled != true && density.fontScale <= 1.35f) {
+                                  val fraction=(position.firstVisibleItemScrollOffset / size.height.coerceAtLeast(1f)).coerceIn(0f,1f)
+                                  scaleX=1f+.075f*fraction
+                                  scaleY=scaleX
+                                  translationY=size.height*.032f*fraction
+                              }
+                          }, content=scene)
+                      }
+                  }
+                  Text(title, Modifier.padding(top=16.dp,bottom=6.dp).semantics { heading() },
+                      color=ink,style=if(compact) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineMedium)
+                  if (description.isNotBlank()) Text(description,color=ink,style=MaterialTheme.typography.bodyLarge)
+              }
+          }
+          
+          @Composable
+          internal fun Band(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+              val rhythm=LocalRhythm.current
+              val ink=MaterialTheme.colorScheme.onSurface
+              CompositionLocalProvider(LocalContentColor provides ink) {
+                  Column(modifier.fillMaxWidth()) {
+                      HorizontalDivider(color=ink.copy(alpha=if (rhythm==Rhythm.Editor) .52f else .24f))
+                      content()
+                  }
+              }
+          }
+          
+          @Composable
+          internal fun PairLine(name:String, value:String, note:String="", modifier:Modifier=Modifier) {
+              BoxWithConstraints(modifier.fillMaxWidth().padding(vertical=8.dp).semantics(mergeDescendants=true) {}) {
+                  val valueLimit=maxWidth*.45f
+                  val compact=maxWidth<384.dp || LocalDensity.current.fontScale>1.2f ||
+                      value.length>18 || name.length>40
+                  val ink=MaterialTheme.colorScheme.onSurface
+                  val subject:@Composable (Modifier)->Unit={ m ->
+                      Column(m) {
+                          Text(name,style=MaterialTheme.typography.titleMedium,color=ink)
+                          if(note.isNotBlank()) Text(note,style=MaterialTheme.typography.bodyMedium,color=ink)
+                      }
+                  }
+                  if (compact) {
+                      Column(verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                          subject(Modifier)
+                          Text(value,color=ink,style=MaterialTheme.typography.titleLarge)
+                      }
+                  } else {
+                      Row(horizontalArrangement=Arrangement.spacedBy(16.dp),verticalAlignment=Alignment.CenterVertically) {
+                          subject(Modifier.weight(1f))
+                          Text(value,Modifier.widthIn(max=valueLimit),color=ink,style=MaterialTheme.typography.titleLarge)
+                      }
+                  }
+              }
+          }
+          
+          @Composable
+          internal fun NoticeLine(text:String, error:Boolean=false,modifier:Modifier=Modifier) {
+              Text(text,modifier.fillMaxWidth().padding(vertical=8.dp).semantics {
+                  liveRegion=LiveRegionMode.Polite
+              },color=if(error)MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+              style=MaterialTheme.typography.bodyLarge)
+          }
+          
+          @Composable
+          internal fun ActionSet(content:@Composable FlowRowScope.()->Unit) {
+              FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),
+                  verticalArrangement=Arrangement.spacedBy(4.dp),content=content)
+          }
+          EOF
+          cat >src/test/java/studio/day/FolioTest.kt <<'EOF'
+          package studio.day
+          import androidx.compose.ui.test.junit4.createComposeRule
+          import androidx.compose.ui.test.*
+          import androidx.compose.ui.test.junit4.StateRestorationTester
+          import androidx.compose.ui.unit.*
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.foundation.background
+          import androidx.compose.runtime.*
+          import androidx.compose.material3.*
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.platform.*
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.semantics.*
+          import org.junit.*
+          import org.junit.runner.RunWith
+          import org.robolectric.RobolectricTestRunner
+          import org.robolectric.annotation.Config
+          
+          @RunWith(RobolectricTestRunner::class)
+          @Config(sdk=[26,35],qualifiers="w360dp-h800dp")
+          class FolioTest {
+           @get:Rule val ui=createComposeRule()
+           @Test fun headingAndLongValues() {
+            ui.setContent {
+             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density,2f),
+              LocalLayoutDirection provides LayoutDirection.Rtl) {
+              MaterialTheme(colorScheme=darkColorScheme()) {
+               Folio(Modifier.testTag("feed"),Rhythm.Ledger) {
+                item { Chapter("العنوان") }
+                item { Band { PairLine("الإجمالي","123 456 789 000","ملاحظة") } }
+               }
+              }
+             }
+            }
+            ui.onNodeWithText("العنوان").assertIsDisplayed().assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+            val a=ui.onNodeWithText("الإجمالي",useUnmergedTree=true).assertIsDisplayed().getUnclippedBoundsInRoot()
+            val b=ui.onNodeWithText("123 456 789 000",useUnmergedTree=true).assertIsDisplayed().getUnclippedBoundsInRoot()
+            Assert.assertTrue(b.top>=a.bottom && b.right<=360.dp && b.left>=0.dp)
+           }
+           @Test fun actionWrapAndStatus() {
+            var count=0
+            ui.setContent {
+             MaterialTheme {
+              Folio(Modifier.width(240.dp),Rhythm.Editor) {
+               item { NoticeLine("Indisponible",true) }
+               item { ActionSet {
+                listOf("Précédent","Suivant").forEach { s ->
+                 Button(onClick={count++},modifier=Modifier.width(162.dp).heightIn(min=48.dp)){Text(s)}
+                }
+               } }
+              }
+             }
+            }
+            ui.onNodeWithText("Indisponible").assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion,LiveRegionMode.Polite))
+            val a=ui.onNodeWithText("Précédent").assertIsDisplayed().getUnclippedBoundsInRoot()
+            val b=ui.onNodeWithText("Suivant").assertIsDisplayed().performClick().getUnclippedBoundsInRoot()
+            Assert.assertTrue(b.top>=a.bottom && b.height>=47.8.dp)
+            ui.runOnIdle { Assert.assertEquals(1,count) }
+           }
+           @Test fun listRestoresAnchor() {
+            val restoration=StateRestorationTester(ui)
+            restoration.setContent {
+             MaterialTheme {
+              Folio(Modifier.testTag("feed"),Rhythm.Directory) {
+               item { Chapter("Index") }
+               items(60) { i -> Band { PairLine("Line "+i,"Value") } }
+              }
+             }
+            }
+            ui.onNode(hasScrollToIndexAction()).performScrollToIndex(37)
+            ui.onNodeWithText("Line 36",true).assertIsDisplayed()
+            restoration.emulateSavedInstanceStateRestore()
+            ui.onNodeWithText("Line 36",true).assertIsDisplayed()
+           }
+           @Test fun neutralSceneNoSemanticsAndScroll() {
+            ui.setContent {
+             val scene:@Composable BoxScope.()->Unit={Box(Modifier.matchParentSize().background(Color.Blue)) { Text("decoration") }}
+             CompositionLocalProvider(LocalScene provides scene) {
+              MaterialTheme {
+               Folio(Modifier,Rhythm.Journal){
+                item { Chapter("Today") }
+                items(60) { i -> PairLine("Entry "+i,"Sample") }
+               }
+              }
+             }
+            }
+            ui.onNodeWithText("decoration").assertDoesNotExist()
+            ui.onNodeWithText("Today").assertIsDisplayed()
+            ui.onNode(hasScrollToIndexAction()).performScrollToIndex(51)
+            ui.onNodeWithText("Entry 50",true).assertIsDisplayed()
+            ui.onNode(hasScrollToIndexAction()).performScrollToIndex(0)
+            ui.onNodeWithText("Today").assertIsDisplayed()
+           }
+          }
+          EOF
+          echo 'bb54d7d38d555686c51a32dfb00731a5f20c60e7d6ebf6fa2b622e1c4825b925  src/main/java/studio/day/Folio.kt' | sha256sum -c -
+          sha256sum src/main/java/studio/day/Folio.kt
+          export JAVA_TOOL_OPTIONS="-XX:ActiveProcessorCount=2"
+          ./gradle-9.9.4/bin/gradle --max-workers=1 --no-daemon --console=plain assembleRelease testDebugUnitTest || { grep -oh '<failure message=.*' build/test-results/testDebugUnitTest/*.xml | cut -c1-300; exit 1; }
+
+          sha256sum build/outputs/aar/*.aar
