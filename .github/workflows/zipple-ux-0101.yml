@@ -1,4 +1,4 @@
-name: ZippLe UI • Carte et services • ouverture volontaire et refus sans réseau
+name: ZippLe UI • Tiroir et piles • fenêtre courte à 200 % et retrait dynamique
 on:
   push:
     branches: ['qa/zipple-ux-0101']
@@ -120,81 +120,419 @@ jobs:
           ENDGRADLE
           mkdir -p src/main/java
           echo '<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application android:label="UI" android:allowBackup="false"/></manifest>' > src/main/AndroidManifest.xml
-          cat >src/main/java/ZippleVenueMenuLink.kt <<'KT'
+          cat >src/main/java/ZippleEdition.kt <<'KT'
           package cm.naxa.zipple
           
-          import android.content.ActivityNotFoundException
-          import android.content.Context
-          import android.content.Intent
-          import android.net.Uri
+          import android.animation.ValueAnimator
+          import androidx.compose.animation.core.animateFloatAsState
+          import androidx.compose.animation.core.tween
+          import androidx.compose.foundation.*
           import androidx.compose.foundation.layout.*
+          import androidx.compose.foundation.selection.selectable
+          import androidx.compose.foundation.selection.selectableGroup
+          import androidx.compose.foundation.shape.RoundedCornerShape
           import androidx.compose.material3.*
           import androidx.compose.runtime.*
+          import androidx.compose.ui.Alignment
           import androidx.compose.ui.Modifier
-          import androidx.compose.ui.platform.LocalContext
+          import androidx.compose.ui.draw.clip
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.platform.LocalDensity
           import androidx.compose.ui.platform.testTag
           import androidx.compose.ui.semantics.*
-          import androidx.compose.ui.unit.dp
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.text.style.TextAlign
+          import androidx.compose.ui.unit.*
           
-          /** Presentation only. The caller rechecks the original site and context at tap time.
-           * No address is saved, sent to accessibility, probed or opened during composition. */
-          @Composable internal fun VenueMenuLink(
-              en:Boolean,ar:Boolean,services:Boolean,enabled:Boolean,destination:()->Uri?
-          ){
-              fun t(fr:String,english:String,arabic:String)=if(ar)arabic else if(en)english else fr
-              val context=LocalContext.current
-              val label=if(services)t("Services de l’établissement","Venue services","خدمات المنشأة")
-                  else t("Ouvrir la carte sur le site ZippLe","Open menu on the ZippLe website","فتح القائمة على موقع ZippLe")
-              var failed by remember(services,enabled){mutableStateOf(false)}
-              val explanation=if(services)t(
-                  "Consultez le Wi-Fi invité et les liens que l’établissement propose sur sa carte en ligne.",
-                  "View guest Wi-Fi and any links the venue offers on its online menu.",
-                  "اطّلع على شبكة الضيوف والروابط التي توفّرها المنشأة في قائمتها عبر الإنترنت.")
-                  else t("Le navigateur ouvre la carte de cet établissement. Les services proposés dépendent du lieu.",
-                      "The browser opens this venue’s menu. Services vary by location.",
-                      "يفتح المتصفح قائمة هذا المكان. تختلف الخدمات حسب الموقع.")
-              val tap:()->Unit={
-                  if(enabled){
-                      val address=destination()
-                      failed=address==null||!requestMenuView(context,address)
+          internal val mandarin = Color(0xFFF56202)
+          
+          @Composable internal fun editionMotion() = ValueAnimator.areAnimatorsEnabled() &&
+              (androidx.compose.ui.platform.LocalContext.current.getSystemService(android.content.Context.ACCESSIBILITY_SERVICE) as? android.view.accessibility.AccessibilityManager)?.isTouchExplorationEnabled != true
+          
+          internal data class EditionTab(
+              val key:String, val label:String, val short:String = label, val enabled:Boolean = true
+          )
+          
+          /** Selection and the service shortcut are two independent signals. At large type
+           * keep the type scale and reveal the selected destination without clipping it. */
+          @Composable internal fun EditionDock(
+              tabs: List<EditionTab>, current:String, tag:String,
+              icon:@Composable (String,Boolean)->Unit, choose:(String)->Unit
+          ) {
+              if(tabs.isEmpty()) return
+              val density = LocalDensity.current
+              val motion = editionMotion()
+              val scroll = rememberScrollState()
+              val ink = MaterialTheme.colorScheme.onSurface
+              Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)) {
+                  HorizontalDivider()
+                  BoxWithConstraints(Modifier.fillMaxWidth()) {
+                      val slot = maxOf(maxWidth / tabs.size, 66.dp * density.fontScale.coerceAtLeast(1f))
+                      val selected = tabs.indexOfFirst { it.key==current }
+                      val left = with(density){ (slot * selected - (maxWidth-slot)/2).roundToPx().coerceAtLeast(0) }
+                      LaunchedEffect(selected,left,scroll.maxValue) {
+                          if(selected>=0 && scroll.maxValue>0 && scroll.maxValue<Int.MAX_VALUE) {
+                              if(motion)scroll.animateScrollTo(left.coerceAtMost(scroll.maxValue))
+                              else scroll.scrollTo(left.coerceAtMost(scroll.maxValue))
+                          }
+                      }
+                      Row(Modifier.fillMaxWidth().horizontalScroll(scroll).selectableGroup()) {
+                          tabs.forEachIndexed { index, tab ->
+                              key(tab.key) {
+                                  val active = tab.key==current
+                                  val hero = index==2 && tabs.size==5
+                                  val extent by animateFloatAsState(if(active)1f else 0f,
+                                      animationSpec=tween(if(motion)175 else 0),label="destination")
+                                  Column(
+                                      Modifier.width(slot).heightIn(min=60.dp).testTag(tag+tab.key)
+                                          .selectable(active,enabled=tab.enabled,role=Role.Tab){
+                                              if(tab.enabled)choose(tab.key)
+                                          }.semantics { contentDescription=tab.label },
+                                      horizontalAlignment=Alignment.CenterHorizontally
+                                  ) {
+                                      Box(Modifier.width(38.dp*extent).height(3.dp).background(ink))
+                                      Box(Modifier.padding(top=4.dp).size(46.dp,32.dp)
+                                          .clip(RoundedCornerShape(16.dp))
+                                          .background(when{ !tab.enabled->ink.copy(alpha=.08f)
+                                              hero->mandarin
+                                              else->Color.Transparent }),contentAlignment=Alignment.Center){
+                                          CompositionLocalProvider(LocalContentColor provides
+                                              if(!tab.enabled)ink.copy(alpha=.58f) else if(hero)Color.Black else ink) {
+                                              Box(Modifier.clearAndSetSemantics{}) { icon(tab.key,active) }
+                                          }
+                                      }
+                                      Text(tab.short,Modifier.padding(horizontal=2.dp,vertical=3.dp).clearAndSetSemantics{},
+                                          color=if(tab.enabled)ink else ink.copy(alpha=.68f),
+                                          style=MaterialTheme.typography.labelMedium,
+                                          fontWeight=if(active)FontWeight.Bold else FontWeight.Normal,
+                                          textAlign=TextAlign.Center,letterSpacing=0.sp)
+                                  }
+                              }
+                          }
+                      }
                   }
-              }
-              Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(6.dp)){
-                  val mod=Modifier.fillMaxWidth().heightIn(min=52.dp).testTag(if(services)"guest-services" else "guest-browser")
-                  if(services)OutlinedButton(tap,mod,enabled=enabled){ Text(label) }
-                  else Button(tap,mod,enabled=enabled){ Text(label) }
-                  Text(explanation,style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurface)
-                  if(failed)Text(t("Ouverture impossible. Vérifiez le lien et la disponibilité de votre navigateur.",
-                      "Can’t open the menu. Check the link and your browser.",
-                      "تعذّر فتح القائمة. تحقّق من الرابط ومن توفر المتصفح."),
-                      Modifier.testTag("guest-link-error").semantics{liveRegion=LiveRegionMode.Assertive},
-                      color=MaterialTheme.colorScheme.error)
               }
           }
           
-          private fun requestMenuView(context:Context,link:Uri):Boolean{
-              if(link.scheme!="https"||link.host.isNullOrBlank()||link.userInfo!=null||link.port!=-1)return false
-              return try{
-                  context.startActivity(Intent(Intent.ACTION_VIEW,link).addCategory(Intent.CATEGORY_BROWSABLE))
-                  true
-              }catch(_:ActivityNotFoundException){false}
-              catch(_:SecurityException){false}
+          @Composable internal fun EditionTitle(eyebrow:String,title:String,detail:String="",modifier:Modifier=Modifier){
+              Column(modifier.fillMaxWidth().padding(vertical=10.dp).semantics(mergeDescendants=true){heading()}) {
+                  Row(verticalAlignment=Alignment.CenterVertically){
+                      Box(Modifier.size(23.dp,4.dp).background(mandarin))
+                      if(eyebrow.isNotBlank())Text(eyebrow,Modifier.padding(start=10.dp),style=MaterialTheme.typography.labelLarge)
+                  }
+                  Text(title,Modifier.padding(top=4.dp),style=MaterialTheme.typography.headlineMedium,
+                      fontWeight=FontWeight.Bold,color=MaterialTheme.colorScheme.onSurface)
+                  if(detail.isNotBlank()&&detail!=title)Text(detail,style=MaterialTheme.typography.bodyLarge)
+              }
+          }
+          
+          /** Same layout in the customer menu and in the editor. An absent price
+           * stays absent. The renderer does not infer stock from a draft. */
+          @Composable internal fun EditionDish(
+              name:String, section:String, price:String?, detail:String,
+              photo:@Composable ()->Unit={}, footer:@Composable ()->Unit={}
+          ){
+              Column(Modifier.fillMaxWidth().testTag("edition-dish")){
+                  HorizontalDivider()
+                  Column(Modifier.padding(vertical=12.dp).semantics(mergeDescendants=true){heading()}){
+                      if(section.isNotBlank())Text(section,style=MaterialTheme.typography.labelLarge)
+                      BoxWithConstraints(Modifier.fillMaxWidth()){
+                          val large = LocalDensity.current.fontScale>=1.35f || maxWidth<320.dp || (price?.length?:0)>13
+                          if(large) {
+                              Column {
+                                  Text(name,style=MaterialTheme.typography.headlineSmall)
+                                  if(price!=null)Text(price,style=MaterialTheme.typography.titleMedium)
+                              }
+                          }else Row(verticalAlignment=Alignment.CenterVertically){
+                              Text(name,Modifier.weight(1f).padding(end=12.dp),style=MaterialTheme.typography.headlineSmall)
+                              if(price!=null)Text(price,style=MaterialTheme.typography.titleMedium)
+                          }
+                      }
+                      if(detail.isNotBlank())Text(detail,Modifier.padding(top=4.dp),style=MaterialTheme.typography.bodyMedium)
+                  }
+                  photo()
+                  footer()
+              }
+          }
+          
+          @Composable internal fun EditionLine(title:String,summary:String="",enabled:Boolean=true,open:()->Unit){
+              Column(Modifier.fillMaxWidth()){
+                  HorizontalDivider()
+                  Row(Modifier.fillMaxWidth().heightIn(min=60.dp).clickable(enabled=enabled,role=Role.Button,onClick=open)
+                      .padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
+                      Text(title,Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
+                      if(summary.isNotEmpty())Text(summary,Modifier.padding(start=6.dp),style=MaterialTheme.typography.labelLarge)
+                      Text(if(androidx.compose.ui.platform.LocalLayoutDirection.current==LayoutDirection.Rtl)"‹" else "›",
+                          Modifier.padding(start=12.dp).clearAndSetSemantics{},style=MaterialTheme.typography.headlineSmall)
+                  }
+              }
+          }
+          KT
+          cat >src/main/java/ZippleStacks.kt <<'KT'
+          package cm.naxa.zipple
+          
+          import androidx.compose.runtime.*
+          
+          /** Only carries screen keys. No route arguments, account data or credentials. */
+          @Stable internal class EditionStacks<T:Any>(private val home:T) {
+              private var root by mutableStateOf(home)
+              private var paths by mutableStateOf(mapOf(home to listOf(home)))
+              var allowed by mutableStateOf(setOf(home))
+                  private set
+              private var roots by mutableStateOf(setOf(home))
+              val selected get()=root
+              val path get()=paths[root]?:listOf(home)
+              val top get()=path.last()
+              fun reconcile(granted:Set<T>, primary:List<T>) {
+                  val next=primary.filterTo(mutableSetOf()) { it in granted } + home
+                  allowed=granted.toSet()
+                  roots=next
+                  paths=paths.filterKeys { it in next }.mapValues { (r,p) ->
+                      p.filter { it in granted && (it !in next || it==r) }.ifEmpty { listOf(r) }
+                  }
+                  if(root !in next || root !in paths) root=home
+              }
+              fun select(next:T) {
+                  if(next !in roots || next !in allowed)return
+                  if(root==next || next !in paths)paths=paths+(next to listOf(next))
+                  root=next
+              }
+              fun open(next:T) {
+                  if(next !in allowed)return
+                  if(next in roots){
+                      root=next
+                      paths=paths+(next to listOf(next))
+                  }else{
+                      val at=path.indexOf(next)
+                      paths=paths+(root to if(at<0)path+next else path.take(at+1))
+                  }
+              }
+              fun pop(){
+                  if(path.size>1)paths=paths+(root to path.dropLast(1))
+                  else { root=home;paths=paths+(home to listOf(home)) }
+              }
+              fun trailFor(display:T,granted:Set<T>):List<T> {
+                  val safe=path.filter{it in granted}
+                  if(safe.lastOrNull()!=display || display !in granted)return listOf(display)
+                  return if(safe.first()!=home && home in granted)listOf(home)+safe else safe
+              }
+          }
+          KT
+          cat >src/main/java/ZippleEditionScene.kt <<'KT'
+          package cm.naxa.zipple
+          
+          import androidx.compose.animation.*
+          import androidx.compose.animation.core.tween
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.runtime.*
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.platform.LocalLayoutDirection
+          import androidx.compose.ui.unit.LayoutDirection
+          import androidx.compose.ui.unit.IntOffset
+          import androidx.navigationevent.NavigationEvent
+          import kotlin.math.roundToInt
+          import androidx.navigation3.runtime.NavEntry
+          import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
+          import androidx.navigation3.ui.NavDisplay
+          
+          /** A change of grants destroys the outgoing hierarchy before the next draw. */
+          @Composable internal fun <T:Any> EditionScene(
+              trail:List<T>,allowed:Set<T>,drawer:Boolean,onBack:()->Unit,content:@Composable (T)->Unit
+          ) {
+              val visible=trail.last()
+              if(visible !in allowed)return
+              val current by rememberUpdatedState(visible)
+              val grants by rememberUpdatedState(allowed)
+              val blocked by rememberUpdatedState(drawer)
+              val commit by rememberUpdatedState(onBack)
+              val render by rememberUpdatedState(content)
+              val motion=editionMotion()
+              val sign=if(LocalLayoutDirection.current==LayoutDirection.Rtl)-1 else 1
+              val entries=if(drawer)listOf(visible) else trail.filter{it in allowed}.distinct()
+              val still=EnterTransition.None togetherWith ExitTransition.None
+              key(allowed) {
+                  NavDisplay(
+                      backStack=entries, modifier=Modifier.fillMaxSize(),
+                      entryDecorators=listOf(rememberSaveableStateHolderNavEntryDecorator()),
+                      onBack={ if(!blocked && current==visible && visible in grants)commit() },
+                      transitionSpec={
+                          if(motion)(slideInHorizontally(tween(215)){sign*it/8}+fadeIn(tween(170))) togetherWith fadeOut(tween(95)) else still
+                      },
+                      popTransitionSpec={
+                          if(motion)fadeIn(tween(145)) togetherWith (slideOutHorizontally(tween(190)){sign*it/6}+fadeOut(tween(165))) else still
+                      },
+                      predictivePopTransformSpec={ event ->
+                          MutableContentTransform {
+                              initialContentTransform { size ->
+                                  if(motion){
+                                      val edge=event()
+                                      val fraction=edge.progress.let{if(it.isFinite())it.coerceIn(0f,1f) else 0f}
+                                      val direction=when(edge.swipeEdge){
+                                          NavigationEvent.EDGE_LEFT->1
+                                          NavigationEvent.EDGE_RIGHT->-1
+                                          else->sign
+                                      }
+                                      offset=IntOffset((size.width*.085f*direction*fraction).roundToInt(),0)
+                                      scale=1f-.045f*fraction
+                                      alpha=1f-.12f*fraction
+                                  }
+                              }
+                          }
+                      },
+                      entryProvider={ dest -> NavEntry(dest) {
+                          // Never launch work or display another account's retained state in a preview.
+                          if(dest==current && dest in grants)render(dest)
+                          else Box(Modifier.fillMaxSize())
+                      }}
+                  )
+              }
+          }
+          KT
+          cat >src/main/java/ZippleEditionPath.kt <<'KT'
+          package cm.naxa.zipple
+          
+          import androidx.compose.runtime.*
+          import androidx.navigation3.runtime.NavKey
+          import androidx.navigation3.runtime.rememberNavBackStack
+          import kotlinx.serialization.Serializable
+          
+          /** Save only a screen name. The live projection always has priority over
+           * restored names, including the frame immediately following a revocation. */
+          @Serializable internal data class EditionKey(val screen:String):NavKey
+          
+          @Composable internal fun EditionPath(
+              path:List<String>, visible:Set<String>, drawer:Boolean,
+              pop:()->Unit, render:@Composable (String)->Unit
+          ){
+              val target=path.filter { it in visible }.distinct().map(::EditionKey)
+              if(target.isEmpty() || target.last().screen!=path.last()) return
+              val current by rememberUpdatedState(target)
+              val grants by rememberUpdatedState(visible)
+              val stack=rememberNavBackStack(*target.toTypedArray())
+              // A restored stack may belong to a role which is no longer present.
+              val ready=stack.toList()==target
+              SideEffect {
+                  if(!ready) {
+                      stack.clear()
+                      stack.addAll(target)
+                  }
+              }
+              val safe=if(ready)stack.filterIsInstance<EditionKey>() else target
+              EditionScene(safe,visible.mapTo(mutableSetOf(),::EditionKey),drawer,{
+                  if(current==target && target.last().screen in grants)pop()
+              }){ key->if(key.screen in grants)render(key.screen) }
+          }
+          KT
+          cat >src/main/java/ZippleWorkspaceIndex.kt <<'KT'
+          package cm.naxa.zipple
+          
+          import androidx.compose.animation.AnimatedVisibility
+          import androidx.compose.foundation.background
+          import androidx.compose.foundation.clickable
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.foundation.lazy.LazyColumn
+          import androidx.compose.foundation.lazy.items
+          import androidx.compose.foundation.text.KeyboardActions
+          import androidx.compose.foundation.text.KeyboardOptions
+          import androidx.compose.material3.*
+          import androidx.compose.runtime.*
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.platform.LocalFocusManager
+          import androidx.compose.ui.platform.testTag
+          import androidx.compose.ui.semantics.*
+          import androidx.compose.ui.text.input.ImeAction
+          import androidx.compose.ui.unit.dp
+          
+          internal data class DirectorySection(val key:String,val title:String,val entries:List<Pair<String,String>>)
+          
+          /** All entries, including the search field, remain reachable in a short window at large font size. */
+          @Composable internal fun WorkspaceIndex(
+              sections:List<DirectorySection>,current:String,initial:String?,
+              en:Boolean,ar:Boolean,query:String,change:(String)->Unit,open:(String)->Unit,
+              icon:@Composable (String,Boolean)->Unit,account:@Composable ()->Unit
+          ){
+              fun t(fr:String,english:String,arabic:String)=if(ar)arabic else if(en)english else fr
+              val motion=editionMotion()
+              val manager=LocalFocusManager.current
+              var expanded by remember(current){mutableStateOf(initial)}
+              var showAccount by remember{mutableStateOf(false)}
+              val list=androidx.compose.foundation.lazy.rememberLazyListState()
+              val latest by rememberUpdatedState(sections)
+              val launch by rememberUpdatedState(open)
+              // Keep the text node alive when a keystroke changes the number of matches.
+              LaunchedEffect(query){if(list.firstVisibleItemIndex>1)list.scrollToItem(1)}
+              val toggled:@Composable (String,String,String,Boolean,()->Unit)->Unit={tag,mark,title,active,trigger->
+                  val state=if(active)t("Ouvert","Expanded","مفتوح") else t("Fermé","Collapsed","مغلق")
+                  Row(Modifier.fillMaxWidth().testTag(tag).heightIn(min=56.dp)
+                      .semantics(mergeDescendants=true){stateDescription=state}
+                      .clickable(role=Role.Button,onClick=trigger).padding(vertical=10.dp),
+                      verticalAlignment=Alignment.CenterVertically){
+                      icon(mark,active)
+                      Text(title,Modifier.weight(1f).padding(horizontal=10.dp),style=MaterialTheme.typography.titleMedium)
+                      Text(if(active)"−" else "+",Modifier.clearAndSetSemantics{},style=MaterialTheme.typography.titleLarge)
+                  }
+                  HorizontalDivider()
+              }
+              LazyColumn(Modifier.fillMaxSize().padding(horizontal=14.dp).testTag("service-directory"),
+                  state=list,contentPadding=PaddingValues(vertical=12.dp)){
+                  item("workspace-heading"){EditionTitle("ZippLe",t("Espaces de travail","Workspaces","مساحات العمل"))}
+                  item("workspace-search"){
+                      OutlinedTextField(query,{change(it.take(80))},singleLine=true,keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search),
+                          keyboardActions=KeyboardActions(onSearch={manager.clearFocus()}),
+                          modifier=Modifier.fillMaxWidth().testTag("service-search"),
+                          shape=MaterialTheme.shapes.extraLarge,label={Text(t("Rechercher un espace","Find a workspace","البحث عن مساحة عمل"))},
+                          trailingIcon={if(query.isNotEmpty())TextButton({change("")},Modifier.testTag("service-clear")){
+                              Text(t("Effacer","Clear","مسح"))
+                          }})
+                  }
+                  if(query.isBlank())item("account"){
+                      toggled("directory-account","profile",t("Compte et paramètres","Account and settings","حسابي والإعدادات"),showAccount,
+                          {showAccount=!showAccount})
+                      if(motion)AnimatedVisibility(visible=showAccount){account()} else if(showAccount)account()
+                  }
+                  if(sections.isEmpty())item("empty"){
+                      Text(t("Aucun résultat","No matches","لا توجد نتائج"),
+                          Modifier.padding(vertical=16.dp).testTag("directory-empty").semantics{liveRegion=LiveRegionMode.Polite})
+                  }
+                  sections.forEach{group->
+                      val active=query.isNotBlank()||expanded==group.key||sections.size==1
+                      item("area-"+group.key){
+                          if(query.isBlank()&&sections.size>1){
+                              toggled("area-"+group.key,group.entries.first().first,group.title,active,
+                                  {expanded=if(active)null else group.key})
+                          }else Text(group.title,Modifier.padding(vertical=12.dp).semantics{heading()},
+                              style=MaterialTheme.typography.labelLarge)
+                      }
+                      if(active)items(group.entries,key={"entry-"+it.first}){(id,label)->
+                          val here=id==current
+                          val palette=MaterialTheme.colorScheme
+                          Row(Modifier.fillMaxWidth().testTag("open-"+id).heightIn(min=56.dp)
+                              .background(if(here)palette.surfaceVariant else palette.surface,MaterialTheme.shapes.medium)
+                              .semantics(mergeDescendants=true){selected=here}
+                              .clickable(role=Role.Button){
+                                  if(latest.any{s->s.entries.any{it.first==id}}){
+                                      manager.clearFocus()
+                                      launch(id)
+                                  }
+                              }.padding(start=10.dp,end=6.dp,top=12.dp,bottom=12.dp),
+                              verticalAlignment=Alignment.CenterVertically){
+                              icon(id,here)
+                              Text(label,Modifier.weight(1f).padding(start=10.dp),color=palette.onSurface)
+                          }
+                      }
+                  }
+              }
           }
           KT
           mkdir -p src/test/java
-          cat >src/test/java/LinkTest.kt <<'TEST'
+          cat >src/test/java/IndexTest.kt <<'TEST'
           package cm.naxa.zipple
-          import android.content.ActivityNotFoundException
-          import android.content.ContextWrapper
-          import android.content.Intent
-          import android.net.Uri
-          import androidx.compose.foundation.*
           import androidx.compose.foundation.layout.*
           import androidx.compose.material3.*
           import androidx.compose.runtime.*
           import androidx.compose.ui.Modifier
           import androidx.compose.ui.platform.*
-          import androidx.compose.ui.semantics.*
           import androidx.compose.ui.unit.*
           import androidx.compose.ui.test.*
           import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -202,98 +540,93 @@ jobs:
           import org.junit.Rule
           import org.junit.Test
           
+          /** Generic public UI exercise. All destinations are inert placeholders. */
           @org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
           @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
-          @org.robolectric.annotation.Config(sdk=[26,35],qualifiers="w350dp-h740dp-mdpi")
-          class LinkTest {
+          @org.robolectric.annotation.Config(sdk=[26,35],qualifiers="w640dp-h340dp-mdpi")
+          class IndexTest {
               @get:Rule val ui=createComposeRule()
-              private val web=Uri.parse("https://example.invalid/#sample")
-              private var address:Uri?=web
-              private var enabled by mutableStateOf(true)
-              private var mode=0
-              private var taps=0
-              private val requests=mutableListOf<Intent>()
-              private fun render(lang:String,services:Boolean){
+              private val ids=(1..33).map{"r"+it.toString().padStart(2,'0')}
+              private val nav=EditionStacks("root")
+              private var query by mutableStateOf("")
+              private var displayed by mutableStateOf(ids)
+              private var rtl by mutableStateOf(true)
+              private var english by mutableStateOf(false)
+              private val visits=mutableListOf<String>()
+              private fun screen(){
+                  nav.reconcile((ids+"root").toSet(),listOf("root"))
                   ui.setContent {
-                      val parent=LocalContext.current
-                      val sink=remember(parent){object:ContextWrapper(parent){
-                          override fun startActivity(intent: Intent) {
-                              when(mode){
-                                  1->throw ActivityNotFoundException()
-                                  2->throw SecurityException()
-                                  else->requests+=intent
-                              }
-                          }
-                      }}
-                      val rtl=lang=="ar"
-                      CompositionLocalProvider(LocalContext provides sink, LocalDensity provides Density(1f,2f),
-                          LocalLayoutDirection provides if(rtl) LayoutDirection.Rtl else LayoutDirection.Ltr){
+                      val granted=(displayed+"root").toSet()
+                      val groups=displayed.filter{it.contains(query)}.groupBy{it.drop(1).toInt()%5}.toSortedMap().map{(n,rows)->
+                          DirectorySection(n.toString(),if(rtl)"قسم "+n else "Section "+n,
+                              rows.map{it to (if(rtl)"اختيار القائمة وخيارات العرض في نافذة صغيرة " else "Long label for a short window ")+it})
+                      }
+                      CompositionLocalProvider(LocalDensity provides Density(1f,2f),LocalLayoutDirection provides if(rtl)LayoutDirection.Rtl else LayoutDirection.Ltr){
                           MaterialTheme(colorScheme=if(rtl)darkColorScheme() else lightColorScheme()){
-                              Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())){
-                                  VenueMenuLink(lang=="en",rtl,services,enabled){taps++;address}
+                              EditionPath(nav.trailFor(nav.top,granted),granted,false,{nav.pop()}){dest->
+                                  if(dest=="root"){
+                                      WorkspaceIndex(groups,dest,null,english,rtl,query,{query=it},{id->visits.add(id);nav.open(id)},
+                                          icon={_,_->},account={Text("Options",Modifier.testTag("opts"))})
+                                  }else Button({nav.pop()},Modifier.testTag("leave-"+dest)){Text("Return")}
                               }
                           }
                       }
                   }
+              }
+              private fun tapTag(id:String){
+                  ui.onNodeWithTag("service-directory").performScrollToNode(hasTestTag(id))
+                  ui.onNodeWithTag(id).assertIsDisplayed().assertHasClickAction().performClick()
                   ui.waitForIdle()
-                  assertEquals(0,taps)
               }
-              private fun button(id:String="guest-browser")=ui.onNodeWithTag(id)
-              private fun failure()=button("guest-link-error")
-              private fun verify(){
-                  val action=requests.single()
-                  assertEquals(Intent.ACTION_VIEW,action.action)
-                  assertEquals(web,action.data)
-                  assertTrue(action.hasCategory(Intent.CATEGORY_BROWSABLE))
-                  assertNull(action.component)
-                  assertNull(action.extras)
-                  assertNull(action.getPackage())
-                  assertNull(action.clipData)
-                  assertEquals(0,action.flags)
-              }
-              @Test fun qrEntry(){
-                  enabled=false
-                  render("fr",false)
-                  button().assertIsNotEnabled()
-                  ui.runOnIdle{enabled=true}
-                  assertEquals(0,taps)
-                  button().assertHasClickAction().assertIsDisplayed().performClick()
-                  assertEquals(1,taps)
-                  verify()
-                  failure().assertDoesNotExist()
-                  ui.onNodeWithText("#sample",substring=true).assertDoesNotExist()
-              }
-              @Test fun samePageStaleOrUnusable(){
-                  render("en",true)
-                  val go=button("guest-services")
-                  go.assertTextContains("Venue services").assertIsDisplayed()
-                  for(entry in listOf(null,"http://example.invalid/","content://example.invalid/","https://example.invalid:99/")){
-                      address=entry?.let{Uri.parse(it)}
-                      go.performClick()
-                      failure().assertExists()
-                      assertTrue(requests.isEmpty())
+              @Test fun screenReaderTargetsAndOfferRemoval(){
+                  screen()
+                  tapTag("directory-account")
+                  ui.onNodeWithTag("service-directory").performScrollToNode(hasTestTag("opts"))
+                  ui.onNodeWithTag("opts").assertIsDisplayed()
+                  tapTag("area-1")
+                  tapTag("open-r01")
+                  ui.onNodeWithTag("leave-r01").assertExists()
+                  ui.runOnIdle{
+                      displayed=ids.drop(1)
+                      nav.reconcile((displayed+"root").toSet(),listOf("root"))
+                      nav.open("r01")
+                      query="r01"
                   }
-                  ui.runOnIdle{enabled=false}
-                  go.assertIsNotEnabled()
-                  failure().assertDoesNotExist()
-                  assertEquals(4,taps)
+                  ui.onNodeWithTag("leave-r01").assertDoesNotExist()
+                  ui.onNodeWithTag("service-directory").performScrollToNode(hasTestTag("directory-empty"))
+                  ui.onNodeWithTag("directory-empty").assertIsDisplayed()
+                  ui.onNodeWithTag("open-r01").assertDoesNotExist()
+                  assertEquals("root",nav.top)
+                  assertEquals(listOf("r01"),visits)
               }
-              @Test fun rtlLargeTypeAccessibleRecovery(){
-                  render("ar",true)
-                  val go=button("guest-services")
-                  go.assertTextContains("خدمات المنشأة").assertHasClickAction()
-                  for(m in listOf(1,2)){
-                      mode=m
-                      go.performScrollTo().assertIsDisplayed().performClick()
-                      failure().performScrollTo().assertIsDisplayed()
-                          .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion,LiveRegionMode.Assertive))
-                      assertTrue(requests.isEmpty())
+              @Test fun thirtyThreeNeutralDestinations(){
+                  screen()
+                  ids.forEachIndexed{n,id->
+                      ui.runOnIdle{rtl=n%3==0;english=n%3==1;query=id}
+                      tapTag("open-"+id)
+                      assertEquals(id,nav.top)
+                      ui.onNodeWithTag("leave-"+id).performClick()
+                      ui.waitForIdle()
+                      assertEquals("root",nav.top)
                   }
-                  mode=0
-                  go.performScrollTo().performClick()
-                  verify()
-                  assertEquals(3,taps)
-                  failure().assertDoesNotExist()
+                  assertEquals(ids,visits)
+                  println("sdk="+android.os.Build.VERSION.SDK_INT+" neutralKeys="+visits.size+" returns="+visits.size)
+              }
+              @Test fun keepSearchAlive(){
+                  english=true
+                  rtl=false
+                  screen()
+                  tapTag("service-search")
+                  val search=ui.onNodeWithTag("service-search")
+                  search.performTextInput("r")
+                  search.assertIsFocused()
+                  search.performTextInput("32")
+                  search.assertTextContains("r32")
+                  tapTag("open-r32")
+                  assertEquals(listOf("r32"),visits)
+                  ui.onNodeWithTag("leave-r32").performClick()
+                  tapTag("service-clear")
+                  assertEquals("",query)
               }
           }
           TEST
@@ -316,7 +649,7 @@ jobs:
            for c in r.findall("testcase"):
             error=c.find('failure')
             print(c.get('name'),"OK" if error is None else (error.get('message') or "")[:220])
-            if error is not None:print([x.strip() for x in (error.text or '').splitlines() if 'LinkTest.kt' in x or 'Caused by:' in x][:3])
+            if error is not None:print([x.strip() for x in (error.text or '').splitlines() if 'IndexTest.kt' in x or 'Caused by:' in x][:3])
           PY
           if [ "$result" != 0 ];then tail -28 log |cut -c1-210; fi
           exit "$result"
