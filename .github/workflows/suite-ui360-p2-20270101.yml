@@ -1,0 +1,28 @@
+name: SUITE Android · qualification P2
+on:
+  push:
+    branches: ['qa/suite-ui360-p2-20270101']
+    paths: ['.github/workflows/suite-ui360-p2-20270101.yml']
+permissions: {}
+jobs:
+  suite:
+    if: github.repository == 'kenzimayaka-glitch/NAXA-QA-PRIVATE' && github.run_attempt == 1 && github.event.deleted == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - name: Check only anonymous commit visibility
+        run: |
+          set -eu
+          python3 - <<'PY'
+          import json,urllib.request as u,urllib.error
+          sha='809b85ef2f19b2ea90cf5d8b04b689ce8460dc3c'
+          try:
+              url='https://api.github.com/repos/audreymendomo23-netizen/FAMILLE-NAXA/git/commits/'+sha
+              with u.urlopen(url,timeout=25) as res:
+                  ok=res.geturl()==url and json.load(res).get('sha')==sha
+                  print('SUITE revision',sha,'HTTP',res.status,'match',ok)
+                  if not ok: raise SystemExit(1)
+          except urllib.error.HTTPError as ex:
+              print('SUITE anonymous revision HTTP',ex.code)
+              raise SystemExit(1)
+          PY
