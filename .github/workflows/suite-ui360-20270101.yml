@@ -74,7 +74,7 @@ jobs:
               add("testDebugImplementation", "androidx.compose.ui:ui-test-junit4:1.14.0-alpha03")
           }
           tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
-              systemProperty("robolectric.dependency.repo.url", "https:
+              systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2/")
               maxHeapSize="2g"
           }
           
