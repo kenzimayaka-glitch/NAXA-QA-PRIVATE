@@ -8,9 +8,15 @@ jobs:
   compose:
     if: github.repository == 'kenzimayaka-glitch/NAXA-QA-PRIVATE' && github.ref == 'refs/heads/ci/collect-360-alpha07-20270101' && github.run_attempt == 1
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        level: [26,35]
+    env:
+      ANDROID_LEVEL: ${{ matrix.level }}
+    timeout-minutes: 18
     steps:
-      - name: Collect 360 · contrôle ciblé
+      - name: Collect 360 · gestes, mois, références et contraste
         shell: bash
         run: |
           set -euo pipefail
@@ -125,10 +131,16 @@ jobs:
 
           internal data class VisitCell(val day:Int,val count:Int,val declared:String)
 
-          @Composable internal fun VisitCalendar(days:List<VisitCell>,month:YearMonth,en:Boolean,ar:Boolean,locale:Locale){
+          @Composable internal fun VisitCalendar(days:List<VisitCell>,month:YearMonth,en:Boolean,ar:Boolean,locale:Locale,
+              selection:MutableState<java.time.LocalDate?> = remember(month){ mutableStateOf<java.time.LocalDate?>(null) }){
+              val selectedDate=selection.value
               val byDay=remember(days){days.associateBy{it.day}}
               val peak=days.maxOfOrNull{it.count}?.coerceAtLeast(1)?:return
-              var chosen by remember(month,days){mutableIntStateOf(days.last().day)}
+              val picked=selectedDate?.takeIf{YearMonth.from(it)==month && it.dayOfMonth in byDay}
+              val chosen=picked?.dayOfMonth ?: days.last().day
+              LaunchedEffect(selectedDate,picked){
+                  if(picked==null && selectedDate!=null && selection.value==selectedDate)selection.value=null
+              }
               val first=month.atDay(1)
               val offset=(first.dayOfWeek.value-java.time.temporal.WeekFields.of(locale).firstDayOfWeek.value+7)%7
               val number=remember(locale){NumberFormat.getIntegerInstance(locale)}
@@ -142,7 +154,7 @@ jobs:
                   style=MaterialTheme.typography.bodySmall)
               val side=if(LocalDensity.current.fontScale>1.4f)84.dp else 60.dp
               val scroll=rememberScrollState()
-              LaunchedEffect(month,chosen,scroll.maxValue){
+              LaunchedEffect(month,offset,chosen,scroll.maxValue){
                   if(scroll.maxValue in 1 until Int.MAX_VALUE) {
                       val column=(offset+chosen-1)%7
                       scroll.scrollTo(scroll.maxValue*column/6)
@@ -161,7 +173,7 @@ jobs:
                               val intensity=(row?.count?:0).toFloat()/peak
                               val cell=Modifier.width(side).heightIn(min=56.dp).padding(2.dp).clip(RoundedCornerShape(8.dp))
                                   .background(if(selectedDay)scheme.primary else scheme.primary.copy(alpha=intensity*.20f))
-                              val control=if(row==null)cell else cell.testTag("calendar-day-"+d).selectable(selectedDay,role=Role.RadioButton){chosen=d}
+                              val control=if(row==null)cell else cell.testTag("calendar-day-"+d).selectable(selectedDay,role=Role.RadioButton){selection.value=month.atDay(d)}
                               Column(control.semantics(mergeDescendants=true){contentDescription=info}.padding(4.dp),
                                   horizontalAlignment=Alignment.CenterHorizontally){
                                   val ink=if(selectedDay)scheme.onPrimary else scheme.onSurface
@@ -306,6 +318,18 @@ jobs:
               }
           }
           EOF
+          cat >src/main/java/HomeReferenceQuery.kt <<'EOF'
+          package cm.naxa.collect
+
+          /** Local search only. A receipt code must never become a shorter list reference. */
+          internal class HomeReferenceQuery(input: String) {
+              val text = input.takeIf { it.length <= 36 }.orEmpty()
+              val tooLong = input.length > 32
+
+              fun matches(reference: String): Boolean =
+                  !tooLong && reference.contains(text, ignoreCase = true)
+          }
+          EOF
           cat >src/androidTest/java/PublicTest.kt <<'EOF'
           package cm.naxa.collect
           import androidx.activity.ComponentActivity
@@ -411,6 +435,92 @@ jobs:
                   ui.runOnIdle{check(filter==null);update=2}
                   listOf("activity-selection","activity-calendar","assigned-filter-C").forEach{ui.onNodeWithTag(it).assertDoesNotExist()}
               }
+              @Test fun sameMonthRefresh(){
+                  var phase by mutableIntStateOf(0)
+                  val selection=mutableStateOf<java.time.LocalDate?>(null)
+                  ui.setContent{
+                      CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density,2f)){
+                          MaterialTheme{
+                              Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())){
+                                  val r=listOf(VisitCell(1,1,"B"),VisitCell(15,1,"C"),VisitCell(31,1,"D"))
+                                  if(phase==4){
+                                      VisitCalendar(listOf(VisitCell(1,1,"0 XAF"),VisitCell(15,2,"X")),
+                                          java.time.YearMonth.of(2027,1),false,false,Locale.FRANCE,selection)
+                                  }else if(phase>=0)VisitCalendar(when(phase){
+                                      0->listOf(VisitCell(1,2,"A"),VisitCell(15,1,"C"))
+                                      2->r.drop(1)
+                                      else->r
+                                  },java.time.YearMonth.of(2026,12),true,false,Locale.US,selection)
+                              }
+                          }
+                      }
+                  }
+                  val detail=ui.onNodeWithTag("activity-selection")
+                  ui.onNodeWithTag("calendar-day-1").performScrollTo().performClick()
+                  detail.performScrollTo().assertTextContains("A reported",substring=true)
+                  ui.runOnIdle{phase=-1}
+                  detail.assertDoesNotExist()
+                  ui.runOnIdle{phase=1}
+                  detail.performScrollTo().assertTextContains("B reported",substring=true)
+                  ui.onNodeWithTag("calendar-day-1").assertIsSelected()
+                  ui.runOnIdle{phase=2}
+                  ui.onNodeWithTag("calendar-day-1").assertDoesNotExist()
+                  detail.performScrollTo().assertTextContains("D reported",substring=true)
+                  ui.runOnIdle{phase=3}
+                  ui.onNodeWithTag("calendar-day-31").performScrollTo().assertIsSelected()
+                  detail.performScrollTo().assertTextContains("D reported",substring=true)
+                  ui.onNodeWithTag("calendar-day-1").performScrollTo().performClick()
+                  ui.runOnIdle{phase=4}
+                  ui.onNodeWithTag("calendar-day-15").performScrollTo().assertIsSelected()
+                  ui.onNodeWithTag("calendar-day-2").assertDoesNotExist()
+                  ui.onNodeWithTag("calendar-day-1").performScrollTo().performClick()
+                  detail.performScrollTo().assertTextContains("0 XAF",substring=true)
+              }
+              @Test fun listSearch(){
+                  val code="11111111-1111-4111-8111-111111111111"
+                  val refs=listOf(code.take(32),"SAMPLE-02")
+                  var query by mutableStateOf("")
+                  var invalid by mutableStateOf(false)
+                  ui.setContent{
+                      CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density,2f),
+                          LocalLayoutDirection provides LayoutDirection.Rtl){
+                          MaterialTheme(colorScheme=darkColorScheme()){
+                              Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())){
+                                  OutlinedTextField(query,{v->
+                                      val candidate=HomeReferenceQuery(v)
+                                      invalid=candidate.tooLong
+                                      query=candidate.text
+                                  },modifier=Modifier.fillMaxWidth().testTag("field"),singleLine=true,isError=invalid)
+                                  if(invalid)Text("٣٢",Modifier.testTag("limit"))
+                                  else for(ref in refs.filter{it.contains(query,true)})Text(ref,Modifier.testTag("row"))
+                              }
+                          }
+                      }
+                  }
+                  val field=ui.onNodeWithTag("field")
+                  for(n in listOf(33,36,37)){
+                      field.performTextReplacement((code+"X").take(n))
+                      ui.onNodeWithTag("limit").assertIsDisplayed()
+                      ui.onNodeWithTag("row").assertDoesNotExist()
+                      ui.runOnIdle{check(query==if(n>36)"" else code.take(n))}
+                  }
+                  field.performTextReplacement(code.take(32))
+                  ui.onNodeWithTag("row").assertTextEquals(code.take(32))
+                  field.performTextReplacement("sample")
+                  ui.onNodeWithTag("row").assertTextEquals("SAMPLE-02")
+                  ui.onNodeWithTag("limit").assertDoesNotExist()
+              }
+              @Test fun barContrast(){
+                  fun ratio(white:Boolean):Double{
+                      val base=if(white) android.graphics.Color.WHITE else android.graphics.Color.BLACK
+                      val veil=if(white) 0xB3031321.toInt() else 0xB3F5FBFA.toInt()
+                      val ink=if(white) android.graphics.Color.WHITE else android.graphics.Color.BLACK
+                      val result=androidx.core.graphics.ColorUtils.compositeColors(veil,base)
+                      return androidx.core.graphics.ColorUtils.calculateContrast(ink,result)
+                  }
+                  check(ratio(true)>=4.5 && ratio(false)>=4.5)
+                  println("BAR contrast="+ratio(true)+","+ratio(false))
+              }
           }
           EOF
           sha256sum src/main/java/*.kt src/hosted/java/*.kt
@@ -427,7 +537,7 @@ jobs:
           export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
           export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
           mkdir -p "$ANDROID_AVD_HOME"
-          for api in 35 26; do
+          for api in "$ANDROID_LEVEL"; do
             img="system-images;android-$api;google_apis;x86_64"
             sdkmanager "$img" emulator platform-tools >avd-log
             echo no | avdmanager create avd -f -p "$ANDROID_AVD_HOME/neutral$api.avd" -n "neutral$api" -k "$img" -d pixel >device-log
@@ -445,9 +555,14 @@ jobs:
             adb shell input keyevent 82
             adb shell wm dismiss-keyguard || :
             adb install -t "$apk"
-            timeout 180 adb shell am instrument -w -e class cm.naxa.collect.PublicTest sample.collect.test/androidx.test.runner.AndroidJUnitRunner | tee "r$api"
-            adb logcat -d -s System.out:I | grep 'EDGE variant=' || :
+            cls=cm.naxa.collect.PublicTest
+            tests="$cls#sameMonthRefresh,$cls#listSearch,$cls#barContrast"
+            if [ "$api" = 26 ]; then tests="$tests,$cls#navigation,$cls#refresh"; fi
+            timeout 180 adb shell am instrument -w -e class "$tests" sample.collect.test/androidx.test.runner.AndroidJUnitRunner | tee "r$api"
+            adb logcat -d -s System.out:I | grep -E 'EDGE variant=|BAR contrast=' || :
             adb emu kill
             wait "$pid" || :
           done
-          for api in 26 35; do grep -E '^OK \([1-2] tests?\)' "r$api"; done
+          count=3
+          if [ "$ANDROID_LEVEL" = 26 ]; then count=5; fi
+          grep -F "OK ($count tests)" "r$ANDROID_LEVEL"
