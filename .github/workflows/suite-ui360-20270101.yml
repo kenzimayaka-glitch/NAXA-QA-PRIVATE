@@ -33,12 +33,18 @@ jobs:
           if [ "$API" = 26 ]; then arch=x86; fi
           img="system-images;android-$API;google_apis;$arch"
           "$bin/sdkmanager" "emulator" "platform-tools" "$img" > /dev/null
-          echo no | "$bin/avdmanager" create avd --name desk --package "$img" --device pixel_6 >/dev/null
+          export ANDROID_USER_HOME="$RUNNER_TEMP/desk-user"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | "$bin/avdmanager" create avd --name desk --package "$img" --device pixel_6 --path "$ANDROID_AVD_HOME/desk.avd"
+          test -s "$ANDROID_AVD_HOME/desk.ini"
+          test -f "$ANDROID_AVD_HOME/desk.avd/config.ini"
+          echo "AVD created"
           if [ ! -w /dev/kvm ]; then sudo setfacl -m u:"$USER":rw /dev/kvm; fi
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
           adb start-server
-          export ANDROID_AVD_HOME="$HOME/.android/avd"
-          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx desk
+          "$ANDROID_HOME/emulator/emulator" -list-avds | tee "$RUNNER_TEMP/devices" | grep -w desk
           "$ANDROID_HOME/emulator/emulator" -avd desk -port 5554 -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -camera-back none -camera-front none -memory 2048 -accel on > "$RUNNER_TEMP/emu.log" 2>&1 &
           proc=$!
           for i in {1..35}; do
