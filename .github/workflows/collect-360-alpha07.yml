@@ -423,11 +423,17 @@ jobs:
           test -c /dev/kvm || { echo 'KVM unavailable'; exit 1; }
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           trap 'adb emu kill >/dev/null 2>&1 || :; rm -rf "$tmp"' EXIT
+          export ANDROID_USER_HOME="$tmp/.android"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           for api in 35 26; do
             img="system-images;android-$api;google_apis;x86_64"
             sdkmanager "$img" emulator platform-tools >avd-log
-            echo no | avdmanager create avd -n "neutral$api" -k "$img" -d pixel >device-log
-            emulator -avd "neutral$api" -no-window -gpu swiftshader_indirect -no-audio -no-snapshot -no-boot-anim -cores 2 -memory 2048 >em-log 2>&1 &
+            echo no | avdmanager create avd -f -p "$ANDROID_AVD_HOME/neutral$api.avd" -n "neutral$api" -k "$img" -d pixel >device-log
+            test -s "$ANDROID_AVD_HOME/neutral$api.ini" || { tail -c 550 device-log; exit 1; }
+            emulator -list-avds | grep -x "neutral$api"
+            emulator -avd "neutral$api" -no-window -gpu swiftshader -no-audio -no-snapshot -no-boot-anim -cores 2 -memory 2048 >em-log 2>&1 &
             pid=$!
             for i in $(seq 1 120); do
               kill -0 $pid || { tail -20 em-log; exit 1; }
@@ -437,6 +443,7 @@ jobs:
             test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = "$api"
             echo "Emulator API $api"
             adb shell input keyevent 82
+            adb shell wm dismiss-keyguard || :
             adb install -t "$apk"
             timeout 180 adb shell am instrument -w -e class cm.naxa.collect.PublicTest sample.collect.test/androidx.test.runner.AndroidJUnitRunner | tee "r$api"
             adb logcat -d -s System.out:I | grep 'EDGE variant=' || :
