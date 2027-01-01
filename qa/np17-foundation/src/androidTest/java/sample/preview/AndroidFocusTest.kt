@@ -75,27 +75,39 @@ class AndroidFocusTest {
             for(i in 0 until n.childCount) locate(n.getChild(i),label)?.let { return it }
             return null
         }
-        fun target(label:String,focused:Boolean=false):AccessibilityNodeInfo {
+        // Read the node from the provider again after the asynchronous event.
+        // Never refocus it after selection. Require the very same virtual child,
+        // its translated name, focus and checked state on the current tree.
+        fun target(label:String,stage:String,original:AccessibilityNodeInfo?=null):AccessibilityNodeInfo {
             val stop=SystemClock.elapsedRealtime()+12000
+            var evidence="none"
             do {
                 val n=locate(bridge.rootInActiveWindow,label)
-                if(n!=null && (!focused || n.isAccessibilityFocused)) return n
+                if(n!=null && n.refresh()) {
+                    val same=original==null || n==original
+                    val named=n.text?.toString()==label && n.isVisibleToUser && n.isClickable
+                    val focused=n.isAccessibilityFocused
+                    val selected=n.isSelected || n.isChecked
+                    evidence="same=$same name=$named focus=$focused selection=$selected"
+                    if(same && named && (stage=="find" || focused) && (stage!="after" || selected)) return n
+                }
                 SystemClock.sleep(180)
             } while(SystemClock.elapsedRealtime()<stop)
-            error(if(focused)"focus missing" else "named action missing")
+            error("$stage index ${list.indexOf(label)} $evidence")
         }
         ui.waitForIdle()
         for(i in listOf(list.lastIndex,origin)) {
             val name=list[i]
             ui.onNodeWithText(name).performScrollTo().assertIsDisplayed()
             ui.waitForIdle()
-            val node=target(name)
+            val node=target(name,"find")
             Assert.assertTrue("focus action after exploration (was $atStart) index $i",node.isAccessibilityFocused || node.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS))
-            Assert.assertTrue("click",target(name,true).performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            Assert.assertTrue("click",target(name,"before",node).performAction(AccessibilityNodeInfo.ACTION_CLICK))
             ui.waitUntil(15000) { events.lastOrNull()==i }
             ui.waitForIdle()
             ui.onNodeWithText(name).assertIsSelected().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
-            val active=target(name,true)
+            val active=target(name,"after",node)
+            Assert.assertTrue("accessibility focus retained",active.isAccessibilityFocused)
             val rect=Rect()
             active.getBoundsInScreen(rect)
             Assert.assertTrue("touch area "+rect,rect.width()>=48 && rect.height()>=48 && rect.left>=0 && rect.right<=320)
