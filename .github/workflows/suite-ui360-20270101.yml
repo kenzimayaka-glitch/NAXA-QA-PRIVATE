@@ -17,19 +17,12 @@ jobs:
           cd "$RUNNER_TEMP"
           python3 - <<'PY'
           import urllib.request as u, xml.etree.ElementTree as e, concurrent.futures as f, json, re
-          deps="""androidx.navigation3:navigation3-ui:1.3.0-alpha07
-          androidx.navigation3:navigation3-runtime:1.3.0-alpha07
-          androidx.compose:compose-bom-alpha:2026.12.00
-          androidx.compose.material3:material3:1.6.0-alpha03
-          androidx.compose.material3.adaptive:adaptive:1.4.0-alpha03
-          androidx.activity:activity-compose:1.14.0-alpha03
-          androidx.lifecycle:lifecycle-viewmodel-compose:2.12.0-rc01
-          androidx.room:room-runtime:2.8.5
-          com.android.tools.build:gradle:9.7.0-alpha02
-          org.jetbrains.kotlin:kotlin-gradle-plugin:2.5.20-Beta1
-          org.jetbrains.kotlin:compose-compiler-gradle-plugin:2.5.20-Beta1""".splitlines()
-          for group,names in [('animation','animation animation-core animation-graphics'),('ui','ui ui-test-junit4 ui-text ui-graphics'),('foundation','foundation foundation-layout'),('runtime','runtime runtime-saveable')]:
-              for name in names.split(): deps.append('androidx.compose.'+group+':'+name+':1.14.0-alpha03')
+          deps="""androidx.compose:compose-bom-alpha:2026.12.01
+          com.android.tools.build:gradle:9.7.0-alpha03
+          androidx.room:room-compiler:2.8.5
+          org.jetbrains.kotlinx:kotlinx-serialization-core:1.13.0
+          org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0"""
+          deps=deps.splitlines()
           def check(dep):
               g,a,v=dep.split(':')
               root='https://repo.maven.apache.org/maven2/' if g.startswith('org.') else 'https://dl.google.com/dl/android/maven2/'
@@ -44,6 +37,11 @@ jobs:
               except Exception as ex: return dep,'unknown',type(ex).__name__
           with f.ThreadPoolExecutor(5) as pool: results=list(pool.map(check,deps))
           for row in results: print('POM',*row)
+          meta=e.fromstring(u.urlopen('https://repo.maven.apache.org/maven2/com/google/devtools/ksp/symbol-processing-gradle-plugin/maven-metadata.xml').read())
+          version=meta.findtext('versioning/release')
+          assert re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+',version)
+          print('KSP version',version)
+          open('ksp-version','w').write(version)
           print('Gradle stable',json.load(u.urlopen('https://services.gradle.org/versions/current'))['version'])
           if any(x[2]!='ok' for x in results): raise SystemExit('Dependency unavailable')
           PY
@@ -67,7 +65,8 @@ jobs:
           EOF
           cat > build.gradle.kts <<'EOF'
           plugins {
-              id("com.android.library") version "9.7.0-alpha02"
+              id("com.android.library") version "9.7.0-alpha03"
+              id("com.google.devtools.ksp") version "KSP_PIN"
               id("org.jetbrains.kotlin.plugin.compose") version "2.5.20-Beta1"
               id("org.jetbrains.kotlin.plugin.serialization") version "2.5.20-Beta1"
           }
@@ -77,8 +76,13 @@ jobs:
               defaultConfig { minSdk=26 }
               buildFeatures { compose=true }
           }
+          kotlin { jvmToolchain(17) }
           dependencies {
-              implementation(platform("androidx.compose:compose-bom-alpha:2026.12.00"))
+              implementation("org.jetbrains.kotlinx:kotlinx-serialization-core:1.13.0")
+              implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+              implementation("androidx.room:room-runtime:2.8.5")
+              ksp("androidx.room:room-compiler:2.8.5")
+              implementation(platform("androidx.compose:compose-bom-alpha:2026.12.01"))
               implementation("androidx.navigation3:navigation3-ui:1.3.0-alpha07")
               implementation("androidx.navigation3:navigation3-runtime:1.3.0-alpha07")
               implementation("androidx.compose.animation:animation:1.14.0-alpha03")
@@ -86,6 +90,7 @@ jobs:
               implementation("androidx.activity:activity-compose:1.14.0-alpha03")
           }
           EOF
+          sed -i "s/KSP_PIN/$(cat ../ksp-version)/" build.gradle.kts
           echo '<manifest/>' > src/main/AndroidManifest.xml
           echo 'android.useAndroidX=true' > gradle.properties
           cat > src/main/java/Preview.kt <<'EOF'
@@ -95,10 +100,18 @@ jobs:
           import androidx.compose.runtime.Composable
           import androidx.compose.material3.Text
           import kotlinx.serialization.Serializable
-          @Serializable data object Lobby: NavKey
+          import androidx.room.*
+          @Entity data class UnitRow(@PrimaryKey val id:Long)
+          @Dao interface Units { @Query("SELECT * FROM UnitRow") suspend fun all():List<UnitRow> }
+          @Database(entities=[UnitRow::class],version=1,exportSchema=false) abstract class Sample:RoomDatabase(){ abstract fun units(): Units }
+          @Serializable enum class Lobby:NavKey { HOME, DESK }
+          @Serializable data class Tab(val key:String,val expanded:Boolean=false):NavKey
           @Composable fun Preview() {
-              val stack = rememberNavBackStack(Lobby)
-              NavDisplay(backStack=stack, onBack={}, entryProvider=entryProvider { entry<Lobby> { Text("Preview") } })
+              val stack = rememberNavBackStack(Lobby.HOME)
+              NavDisplay(backStack=stack, onBack={ if(stack.size>1) stack.removeAt(stack.lastIndex) },
+                  entryProvider={ key -> NavEntry(key){ Text(key.toString()) } })
+              val tab = rememberNavBackStack(Tab("one"))
+              NavDisplay(backStack=tab, onBack={}, entryProvider=entryProvider { entry<Tab> { Text(it.key) } })
           }
           EOF
-          ../gradle-9.9.4/bin/gradle --no-daemon assembleRelease
+          ../gradle-9.9.4/bin/gradle --no-daemon assembleRelease dependencyInsight --configuration releaseCompileClasspath --dependency compose.animation:animation-android
