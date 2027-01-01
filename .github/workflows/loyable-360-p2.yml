@@ -1,0 +1,31 @@
+name: Loyable Android 360 - Public revision check
+on:
+  push:
+    branches: ['qa/loyable-360-p2-dffc0a0a']
+    paths: ['.github/workflows/loyable-360-p2.yml']
+permissions: {}
+jobs:
+  check:
+    if: github.repository == 'kenzimayaka-glitch/NAXA-QA-PRIVATE' && github.event.repository.private == false && github.run_attempt == 1 && github.ref == 'refs/heads/qa/loyable-360-p2-dffc0a0a'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - name: Public revision check
+        shell: bash
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          cd "$work"
+          root=https://raw.githubusercontent.com/audreymendomo23-netizen/FAMILLE-NAXA/dffc0a0a33bbd8b93552da101f80d61fd2ca964c/apps/android
+          ok=1
+          for p in loyable/src/main/java/cm/naxa/loyable/LivingDesignSystem.kt loyable/build.gradle.kts loyable-navigation3/settings.gradle.kts loyable/src/main/AndroidManifest.xml; do
+            status=$(curl -q -sSI --max-time 20 -o /dev/null -w '%{http_code}' "$root/$p")
+            printf '%s %s\n' "${p##*/}" "$status"
+            if [ "$status" != 200 ]; then ok=0; fi
+          done
+          if [ "$ok" = 0 ]; then echo 'Anonymous access not established'; exit 1; fi
+          curl -q -fsS --max-time 20 "$root/loyable/src/main/java/cm/naxa/loyable/LivingDesignSystem.kt" -o presentation.kt
+          test "$(wc -c < presentation.kt)" = '12165'
+          test "$(git hash-object presentation.kt)" = '8f27e16b73a58291419e4cdaab1b54f653a65199'
+          echo 'Presentation blob matches source revision'
