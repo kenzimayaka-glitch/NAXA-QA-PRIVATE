@@ -68,6 +68,256 @@ jobs:
            }
           }
           EOF
+          cat >src/main/java/studio/day/Day.kt <<'EOF'
+          package studio.day
+          
+          import android.animation.ValueAnimator
+          import android.view.accessibility.AccessibilityManager
+          import androidx.compose.animation.*
+          import androidx.compose.animation.core.*
+          import androidx.compose.foundation.*
+          import androidx.compose.foundation.interaction.MutableInteractionSource
+          import androidx.compose.foundation.interaction.collectIsPressedAsState
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.foundation.selection.selectable
+          import androidx.compose.foundation.selection.selectableGroup
+          import androidx.compose.material3.*
+          import androidx.compose.runtime.*
+          import androidx.compose.ui.*
+          import androidx.compose.ui.draw.clipToBounds
+          import androidx.compose.ui.geometry.Offset
+          import androidx.compose.ui.graphics.*
+          import androidx.compose.ui.platform.*
+          import androidx.compose.ui.semantics.*
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.unit.*
+          import androidx.navigation3.runtime.NavEntry
+          import androidx.navigation3.ui.NavDisplay
+          
+          @Composable
+          private fun still(): Boolean =
+              !ValueAnimator.areAnimatorsEnabled() ||
+                  LocalContext.current.getSystemService(AccessibilityManager::class.java)?.isTouchExplorationEnabled == true
+          
+          @Composable
+          internal fun DayOpening(
+              title: String, line: String?, action: String, onOpen: () -> Unit,
+              modifier: Modifier = Modifier, mark: @Composable () -> Unit = {},
+              picture: @Composable BoxScope.() -> Unit
+          ) {
+              val dark = MaterialTheme.colorScheme.background.luminance() < .5f
+              val paper = if(dark) Color(0xff101211) else Color.White
+              val ink = if(dark) Color.White else Color.Black
+              val accent = if(dark) Color(0xff8ceac9) else Color(0xff005640)
+              val motion = !still()
+              val press = remember { MutableInteractionSource() }
+              val down by press.collectIsPressedAsState()
+              val zoom by animateFloatAsState(if(down && motion) 1.035f else 1f,
+                  if(motion) spring(dampingRatio=.92f,stiffness=580f) else snap(),label="lens")
+              Box(modifier.fillMaxWidth().clipToBounds().clickable(
+                  interactionSource=press, indication=LocalIndication.current, role=Role.Button,
+                  onClickLabel=action, onClick=onOpen
+              )) {
+                  Box(Modifier.matchParentSize().graphicsLayer { scaleX=zoom; scaleY=zoom },content=picture)
+                  Column(Modifier.fillMaxWidth()) {
+                      Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(
+                          listOf(paper,paper.copy(alpha=.89f),paper.copy(alpha=.82f))))
+                          .padding(start=20.dp,end=20.dp,top=12.dp,bottom=12.dp)) {
+                          CompositionLocalProvider(LocalContentColor provides ink) {
+                              Text(title,Modifier.semantics { heading() },style=MaterialTheme.typography.headlineMedium,
+                                  fontWeight=FontWeight.ExtraBold,color=ink)
+                              if(!line.isNullOrBlank()) Text(line,style=MaterialTheme.typography.bodyLarge,color=ink)
+                          }
+                      }
+                      Box(Modifier.fillMaxWidth().heightIn(min=130.dp)
+                          .background(Brush.verticalGradient(0f to paper.copy(alpha=.82f),.30f to Color.Transparent,
+                              .63f to Color(0xd9000000), 1f to Color(0xe0000000)))
+                          .padding(start=20.dp,end=20.dp,top=74.dp,bottom=8.dp),
+                          contentAlignment=Alignment.BottomStart) { mark() }
+                      Row(Modifier.padding(start=20.dp,end=20.dp,bottom=16.dp).background(paper)
+                          .heightIn(min=52.dp).padding(horizontal=16.dp,vertical=10.dp),
+                          verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                          Text(action,Modifier.weight(1f,fill=false),style=MaterialTheme.typography.titleMedium,color=ink)
+                          DirectionMark(accent)
+                      }
+                  }
+              }
+          }
+          
+          @Composable
+          private fun DirectionMark(color: Color) {
+              Canvas(Modifier.size(22.dp)) {
+                  val d=if(layoutDirection==LayoutDirection.Ltr) 1 else -1
+                  val end=center + Offset(d*size.width*.4f,0f)
+                  val width=2.dp.toPx()
+                  drawLine(color,center-Offset(d*size.width*.4f,0f),end,width,StrokeCap.Round)
+                  for(sign in listOf(-1,1)) drawLine(color,end,
+                      end+Offset(-d*size.width*.29f,sign*size.height*.29f),width,StrokeCap.Round)
+              }
+          }
+          
+          @Composable
+          internal fun TaskLine(title: String, detail: String, modifier: Modifier=Modifier, onOpen: ()->Unit) {
+              val ink=MaterialTheme.colorScheme.onBackground
+              val interactions=remember { MutableInteractionSource() }
+              val pressed by interactions.collectIsPressedAsState()
+              val instant=still()
+              val inset by animateDpAsState(if(pressed && !instant) 8.dp else 0.dp,
+                  if(instant) snap() else tween(140),label="row")
+              Row(modifier.fillMaxWidth().heightIn(min=56.dp).clickable(interactions,
+                  LocalIndication.current,role=Role.Button,onClick=onOpen)
+                  .padding(top=16.dp,bottom=16.dp,start=inset,end=8.dp),
+                  verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                  Column(Modifier.weight(1f)) {
+                      Text(title,style=MaterialTheme.typography.titleMedium,color=ink)
+                      if(detail.isNotBlank()) Text(detail,style=MaterialTheme.typography.bodyMedium,color=ink)
+                  }
+                  DirectionMark(MaterialTheme.colorScheme.secondary)
+              }
+              HorizontalDivider()
+          }
+          
+          @Composable
+          internal fun DayIndex(labels: List<String>, active: Int, tags: List<String>,
+                               onSelect: (Int)->Unit, icon: @Composable (Int,Boolean)->Unit) {
+              val large=LocalDensity.current.fontScale > 1.2f || LocalConfiguration.current.screenWidthDp < 360
+              val reduced=still()
+              val ink=MaterialTheme.colorScheme.onBackground
+              Column(Modifier.background(MaterialTheme.colorScheme.background).navigationBarsPadding()) {
+                  HorizontalDivider()
+                  if(large) Text(labels[active],Modifier.align(Alignment.CenterHorizontally)
+                      .clearAndSetSemantics {}.padding(horizontal=12.dp),color=ink,style=MaterialTheme.typography.labelLarge)
+                  BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val perLine=when {
+                        maxWidth>=48.dp*labels.size -> labels.size
+                        maxWidth>=144.dp -> 3
+                        maxWidth>=96.dp -> 2
+                        else -> 1
+                    }
+                    Column(Modifier.fillMaxWidth().selectableGroup()) {
+                     labels.indices.chunked(perLine).forEach { line ->
+                      Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                        line.forEach { i ->
+                          val label=labels[i]
+                          val selected=i==active
+                          val fill by animateFloatAsState(if(selected)1f else 0f,if(reduced)snap() else tween(190),label="index")
+                          Column(Modifier.weight(1f).fillMaxHeight().heightIn(min=52.dp).testTag(tags[i])
+                              .selectable(selected,role=Role.Tab,onClick={onSelect(i)})
+                              .semantics { if(large) contentDescription=label }
+                              .padding(bottom=6.dp),horizontalAlignment=Alignment.CenterHorizontally) {
+                              Canvas(Modifier.fillMaxWidth().height(4.dp)) {
+                                  val w=size.width*.38f*fill
+                                  if(w>0) drawLine(ink,Offset(center.x-w,center.y),Offset(center.x+w,center.y),size.height)
+                              }
+                              Box(Modifier.size(48.dp).padding(2.dp).background(
+                                  if(i==2)MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+                                  MaterialTheme.shapes.medium),contentAlignment=Alignment.Center) {
+                                  Box(Modifier.graphicsLayer { scaleX=if(i==2)1.16f else .94f;scaleY=scaleX }) { icon(i,selected) }
+                              }
+                              if(!large) Text(label,style=MaterialTheme.typography.labelMedium,color=ink,
+                                  textAlign=androidx.compose.ui.text.style.TextAlign.Center,
+                                  fontWeight=if(selected) FontWeight.Black else FontWeight.Medium)
+                          }
+                        }
+                      }
+                     }
+                    }
+                  }
+              }
+          }
+          
+          @Composable
+          internal fun <K:Any> DayPages(stack:List<K>,modifier:Modifier,back:()->Unit,body: @Composable (K) -> Unit) {
+              val reduced=still()
+              val axis=if(LocalLayoutDirection.current==LayoutDirection.Rtl)-1 else 1
+              NavDisplay(backStack=stack,modifier=modifier,onBack=back,entryDecorators=emptyList(),
+                  transitionSpec={
+                      if(reduced) EnterTransition.None togetherWith ExitTransition.None
+                      else (slideInHorizontally(tween(245)){axis*it/9}+fadeIn(tween(170))) togetherWith fadeOut(tween(125))
+                  },popTransitionSpec={
+                      if(reduced) EnterTransition.None togetherWith ExitTransition.None
+                      else fadeIn(tween(170)) togetherWith (slideOutHorizontally(tween(215)){axis*it/8}+fadeOut(tween(150)))
+                  },predictivePopTransformSpec={ event ->
+                      MutableContentTransform {
+                          initialContentTransform { size ->
+                              val e=event()
+                              val p=if(reduced) 0f else e.progress.coerceIn(0f,1f)
+                              val sign=if(e.swipeEdge==1) -1 else 1
+                              offset=IntOffset((sign*size.width*.26f*p).toInt(),0)
+                              scale=1f-.04f*p
+                          }
+                          targetContentTransform { size ->
+                              val e=event()
+                              val remaining=if(reduced)0f else 1f-e.progress.coerceIn(0f,1f)
+                              val sign=if(e.swipeEdge==1) -1 else 1
+                              offset=IntOffset((-sign*size.width*.06f*remaining).toInt(),0)
+                          }
+                      }
+                  },entryProvider={ key -> NavEntry(key) { page ->
+                      Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) { body(page) }
+                  } })
+          }
+          EOF
+          sha256sum src/main/java/studio/day/Day.kt
+          cat >src/main/java/studio/day/Scale.kt <<'EOF'
+          package studio.day
+          
+          import android.animation.ValueAnimator
+          import android.view.accessibility.AccessibilityManager
+          import androidx.compose.animation.core.*
+          import androidx.compose.foundation.Canvas
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.material3.*
+          import androidx.compose.runtime.*
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.geometry.*
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.graphics.luminance
+          import androidx.compose.ui.platform.*
+          import androidx.compose.ui.semantics.*
+          import androidx.compose.ui.unit.*
+          
+          internal data class Reading(val title:String, val raw:Long?, val formatted:String)
+          
+          internal data class Interval(val zero:Float,val tip:Float)
+          
+          internal fun intervals(rows:List<Reading>):List<Interval?> {
+              val known=rows.mapNotNull { it.raw?.toDouble() }
+              val left=minOf(known.minOrNull() ?: 0.0,0.0)
+              val width=(maxOf(known.maxOrNull() ?: 0.0,0.0)-left).coerceAtLeast(1.0)
+              return rows.map { r -> r.raw?.let { Interval((-left/width).toFloat(),((it.toDouble()-left)/width).toFloat()) } }
+          }
+          
+          @Composable
+          internal fun Comparison(rows:List<Reading>) {
+              val spans=intervals(rows)
+              val reader=LocalContext.current.getSystemService(AccessibilityManager::class.java)
+              val motion=ValueAnimator.areAnimatorsEnabled() && reader?.isTouchExplorationEnabled!=true &&
+                  LocalDensity.current.fontScale<=1.35f
+              val ink=MaterialTheme.colorScheme.onSurface
+              val dark=MaterialTheme.colorScheme.surface.luminance()<.5f
+              val colors=if(dark) listOf(Color(0xFF7CE6B3),Color(0xFF97CFFF),Color(0xFFFFC879),Color(0xFFD8B4FE))
+                  else listOf(Color(0xFF006744),Color(0xFF00588C),Color(0xFF874700),Color(0xFF663E93))
+              val reveal=remember { Animatable(0f) }
+              LaunchedEffect(motion) { if(motion) reveal.animateTo(1f,tween(310,easing=FastOutSlowInEasing)) else reveal.snapTo(1f) }
+              Column(Modifier.fillMaxWidth().padding(bottom=10.dp)) {
+                  rows.forEachIndexed { i,row ->
+                      PairLine(row.title,row.formatted)
+                      val span=spans[i]
+                      if(span!=null) Canvas(Modifier.fillMaxWidth().height(12.dp).clearAndSetSemantics {}) {
+                          val len=(size.width-2.dp.toPx()).coerceAtLeast(0f)
+                          fun x(fraction:Float):Float = 1.dp.toPx()+len*(if(layoutDirection==LayoutDirection.Rtl) 1-fraction else fraction)
+                          val origin=x(span.zero)
+                          val end=x(span.zero+(span.tip-span.zero)*(if(motion)reveal.value else 1f))
+                          drawLine(ink.copy(alpha=.28f),Offset(0f,center.y),Offset(size.width,center.y),1.dp.toPx())
+                          drawRect(colors[i%colors.size],Offset(minOf(origin,end),2.dp.toPx()),Size(kotlin.math.abs(end-origin),8.dp.toPx()))
+                          drawLine(ink,Offset(origin,0f),Offset(origin,size.height),1.5.dp.toPx())
+                      }
+                  }
+              }
+          }
+          EOF
+          sha256sum src/main/java/studio/day/Scale.kt
           mkdir -p src/test/java/studio/day
           cat >src/main/java/studio/day/Folio.kt <<'EOF'
           package studio.day
@@ -240,7 +490,6 @@ jobs:
           import androidx.compose.runtime.*
           import androidx.compose.material3.*
           import androidx.compose.ui.Modifier
-          import androidx.compose.ui.layout.onSizeChanged
           import androidx.compose.ui.platform.*
           import androidx.compose.ui.graphics.Color
           import androidx.compose.ui.semantics.*
@@ -253,50 +502,56 @@ jobs:
           @Config(sdk=[26,35],qualifiers="w360dp-h800dp")
           class FolioTest {
            @get:Rule val ui=createComposeRule()
-           @Test fun captionRemainsReadableAndDecorationSilent() {
-            var width=0
+           @Test fun evidenceAcrossPages(){
+            val stack=mutableStateOf(listOf("List"))
+            val rights=mutableStateOf(true)
             ui.setContent {
-             val scene:@Composable BoxScope.()->Unit={
-              Box(Modifier.matchParentSize().onSizeChanged {width=it.width}.background(Color.White)) { Text("decor") }
-             }
-             CompositionLocalProvider(LocalScene provides scene,LocalLayoutDirection provides LayoutDirection.Rtl,
-                 LocalDensity provides Density(LocalDensity.current.density,2f)) {
-              MaterialTheme(colorScheme=darkColorScheme()) {
-               Folio(Modifier,Rhythm.Reader,listTag="scroll") {
-                item { Chapter("المواعيد","مجموعة") }
-                items(55) { i -> PairLine("Test "+i,"Sample") }
+             val saved=androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+             MaterialTheme {
+              DayPages(stack.value,Modifier,{stack.value=listOf("List")}) { key->
+               saved.SaveableStateProvider(key) {
+                if(key=="List"){
+                 Folio(Modifier,Rhythm.Directory,listTag="source"){
+                  item { Chapter("Results") }
+                  items(40){i -> TaskLine("Group "+i,"") { stack.value=listOf("List","Detail") } }
+                 }
+                }else if(rights.value){
+                 Folio(Modifier,Rhythm.Ledger,listTag="detail"){
+                  item { Chapter("Series") }
+                  item { Comparison(listOf(Reading("Start",-30L,"−30"),Reading("End",10L,"10"))) }
+                 }
+                }else NoticeLine("Unavailable",true)
                }
               }
              }
             }
-            ui.onNodeWithText("decor").assertDoesNotExist()
-            val root=ui.onRoot().fetchSemanticsNode().boundsInRoot
-            val caption=ui.onNodeWithText("المواعيد").assertIsDisplayed().assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)).fetchSemanticsNode().boundsInRoot
-            Assert.assertTrue(width>=root.width-2 && caption.width>=root.width-2)
-            val sub=ui.onNodeWithText("مجموعة").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-            Assert.assertTrue(sub.top>=caption.bottom-1)
-            ui.onNodeWithTag("scroll").performScrollToIndex(21)
-            ui.onNodeWithText("Test 20",true).assertIsDisplayed()
-            ui.onNodeWithTag("scroll").performScrollToIndex(0)
-            ui.onNodeWithText("المواعيد").assertIsDisplayed()
+            ui.onNodeWithTag("source").performScrollToIndex(24)
+            ui.onNodeWithText("Group 23").assertIsDisplayed().performClick()
+            ui.onNodeWithText("−30",true).assertIsDisplayed()
+            ui.runOnIdle {rights.value=false}
+            ui.onNodeWithText("Unavailable").assertIsDisplayed()
+            ui.onNodeWithText("−30",true).assertDoesNotExist()
+            ui.runOnIdle {stack.value=listOf("List")}
+            ui.onNodeWithText("Group 23").assertIsDisplayed()
            }
-           @Test @Config(sdk=[26,35],qualifiers="w1024dp-h768dp-land")
-           fun railAndListNeverOverlap() {
-            var width=0
+           @Test fun rtlEditorAndLedger(){
             ui.setContent {
-             val scene:@Composable BoxScope.()->Unit={ Spacer(Modifier.matchParentSize().onSizeChanged {width=it.width}) }
-             CompositionLocalProvider(LocalScene provides scene) {
-              MaterialTheme {
-               Folio(Modifier,Rhythm.Directory,listTag="wide") {
-                item { Chapter("Work") }
-                item { PairLine("Place","West") }
+             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density,2f),
+                 LocalLayoutDirection provides LayoutDirection.Rtl) {
+              MaterialTheme(colorScheme=darkColorScheme()) {
+               DayPages(listOf("X"),Modifier,{}){
+                Folio(Modifier,Rhythm.Ledger,listTag="rtl"){
+                 item { Chapter("الفترة") }
+                 item { Comparison(listOf(Reading("قيمة",null,"غير متاح"),Reading("صفر",0L,"0"))) }
+                 item { ActionSet { Button(onClick={}) { Text("رجوع") } } }
+                }
                }
               }
              }
             }
-            val start=ui.onNodeWithText("Work").assertIsDisplayed().fetchSemanticsNode().boundsInRoot.left
-            Assert.assertTrue(width>0 && start>=width)
-            ui.onNodeWithText("West",true).assertIsDisplayed()
+            ui.onNodeWithText("غير متاح",true).performScrollTo().assertIsDisplayed()
+            ui.onNodeWithText("0",true).performScrollTo().assertIsDisplayed()
+            ui.onNodeWithText("رجوع").performScrollTo().assertIsDisplayed().assertHasClickAction()
            }
           }
           EOF
