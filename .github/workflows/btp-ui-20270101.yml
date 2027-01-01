@@ -14,35 +14,80 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 -IB - <<'PY'
-          import urllib.request as http,xml.etree.ElementTree as xml,re,json,concurrent.futures
-          def probe(row):
-           path,target=row.split()
-           prefix="https://repo.maven.apache.org/maven2/" if path.startswith("org/") else "https://dl.google.com/dl/android/maven2/"
-           data=http.urlopen(prefix+path+"/maven-metadata.xml",timeout=22).read()
-           versions=[v.text for v in xml.fromstring(data).findall("./versioning/versions/version")]
-           prev=[v for v in versions if re.search('alpha|beta|rc|eap',v,re.I)]
-           print("BTP_LIB",path.split("/")[-1],target,target in versions,versions[-1],prev[-1] if prev else "-")
-          items="""com/android/tools/build/gradle 9.7.0-alpha02
-          org/jetbrains/kotlin/kotlin-gradle-plugin 2.5.20-Beta1
-          org/jetbrains/kotlin/compose-compiler-gradle-plugin 2.5.20-Beta1
-          androidx/navigation3/navigation3-ui 1.3.0-alpha07
-          androidx/navigation3/navigation3-runtime 1.3.0-alpha07
-          androidx/compose/compose-bom-alpha 2026.12.00
-          androidx/compose/animation/animation 1.14.0-alpha03
-          androidx/compose/animation/animation-core 1.14.0-alpha03
-          androidx/compose/animation/animation-graphics 1.14.0-alpha03
-          androidx/compose/material3/material3 1.6.0-alpha03
-          androidx/activity/activity-compose 1.14.0-alpha03
-          androidx/work/work-runtime 2.12.0
-          androidx/test/runner 1.8.0-alpha04
-          androidx/test/ext/junit 1.4.0-alpha04
-          androidx/test/espresso/espresso-core 3.8.0-alpha04""".splitlines()
-          with concurrent.futures.ThreadPoolExecutor(4) as pool:
-           for f in [pool.submit(probe,row) for row in items]:
-            try:f.result()
-            except Exception as ex:print("BTP_UNRESOLVED",type(ex).__name__,getattr(ex,'code',''))
-          for name in ('current','release-candidate'):
-           j=json.load(http.urlopen("https://services.gradle.org/versions/"+name,timeout=15));print("BTP_GRADLE",name,j.get('version'))
-          PY
-          sdkmanager --list --channel=3 | awk '/platforms;android-37/{print "BTP_SDK",$1}' | sort -u
+          t=$(mktemp -d)
+          trap 'cd /; rm -rf -- "$t"' EXIT
+          cd "$t"
+          export JAVA_HOME="$JAVA_HOME_17_X64" GRADLE_USER_HOME="$t/cache"
+          export PATH="$JAVA_HOME/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          sdkmanager --list --channel=3 > sdks
+          awk '/platforms;android-37/{print "BTP_SDK",$1}' sdks | sort -u
+          grep -q 'platforms;android-37.2 ' sdks
+          sdkmanager "platforms;android-37.2" > sdk.log
+          url=https://services.gradle.org/distributions/gradle-9.9.4-bin.zip
+          curl -fsSL --max-time 150 "$url" -o g.zip
+          curl -fsSL "$url.sha256" -o digest
+          echo "$(cat digest)  g.zip" | sha256sum -c -
+          echo BTP_GRADLE_SHA "$(cat digest)"
+          unzip -q g.zip
+          mkdir -p app/src/main/java
+          cat > settings.gradle.kts <<'END'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name="NaxaBTP"
+          include(":app")
+          END
+          cat > app/build.gradle.kts <<'END'
+          buildscript {
+           dependencies { classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.5.20-Beta1") }
+          }
+          plugins {
+           id("com.android.application") version "9.7.0-alpha03"
+           id("org.jetbrains.kotlin.plugin.compose") version "2.5.20-Beta1"
+          }
+          android {
+           namespace="example.btp.tools"
+           compileSdk { version = release(37) { minorApiLevel = 2 } }
+           defaultConfig { minSdk=26; targetSdk=36 }
+           compileOptions { sourceCompatibility=JavaVersion.VERSION_17; targetCompatibility=JavaVersion.VERSION_17 }
+           buildFeatures { compose=true; buildConfig=true; resValues=true }
+          }
+          dependencies {
+           implementation(platform("androidx.compose:compose-bom-alpha:2026.12.01"))
+           androidTestImplementation(platform("androidx.compose:compose-bom-alpha:2026.12.01"))
+           implementation("androidx.activity:activity-compose:1.14.0-alpha03")
+           implementation("androidx.compose.material3:material3:1.6.0-alpha03")
+           implementation("androidx.navigation3:navigation3-runtime:1.3.0-alpha07")
+           implementation("androidx.navigation3:navigation3-ui:1.3.0-alpha07")
+           implementation("androidx.work:work-runtime:2.12.0-rc01")
+           implementation("com.google.firebase:firebase-messaging:24.1.2")
+           listOf("animation:animation","animation:animation-core","animation:animation-graphics",
+             "ui:ui","foundation:foundation","runtime:runtime","runtime:runtime-saveable").forEach {
+              implementation("androidx.compose.$it:1.14.0-alpha03")
+           }
+           testImplementation("junit:junit:4.13.2")
+           androidTestImplementation("androidx.compose.ui:ui-test-junit4:1.14.0-alpha03")
+           debugImplementation("androidx.compose.ui:ui-test-manifest:1.14.0-alpha03")
+           androidTestImplementation("androidx.test.ext:junit:1.4.0-alpha04")
+           androidTestImplementation("androidx.test:runner:1.8.0-alpha04")
+           androidTestImplementation("androidx.test.espresso:espresso-core:3.8.0-alpha04")
+          }
+          END
+          echo '<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application/></manifest>' > app/src/main/AndroidManifest.xml
+          echo 'android.useAndroidX=true' > gradle.properties
+          echo 'org.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8' >> gradle.properties
+          cat > app/src/main/java/Tool.kt <<'END'
+          package example.btp.tools
+          import androidx.compose.runtime.Composable
+          import androidx.navigation3.runtime.*
+          import androidx.navigation3.ui.NavDisplay
+          import androidx.compose.material3.Text
+          data class Place(val n:Int): NavKey
+          @Composable fun Tool(places:List<Place>) {
+           NavDisplay(backStack=places,onBack={},entryProvider={key:Place->NavEntry(key){Text(key.n.toString())}})
+          }
+          END
+          status=0
+          gradle-9.9.4/bin/gradle --no-daemon --max-workers=2 :app:assembleRelease :app:dependencies --configuration releaseRuntimeClasspath > gradle.log 2>&1 || status=$?
+          grep -E '(^e: |^> |^\* What|^FAILURE|^BUILD |^Plugin |requires|^A problem|^Execution failed|^  +>|^Could not|^An exception|^Script compilation)' gradle.log |tail -15 |cut -c1-175 |sed 's/^/BTP_STATUS /' || true
+          grep -E 'androidx.(navigation3:navigation3-(runtime|ui)|compose.animation:animation|compose.material3:material3):' gradle.log |sed -E 's/.*(androidx[^ ]+).*/BTP_RESOLVED \1/' | sort -u |head -9 || true
+          exit "$status"
