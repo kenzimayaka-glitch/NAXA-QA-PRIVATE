@@ -1,6 +1,8 @@
 package sample.preview
 
 import android.graphics.Rect
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.view.accessibility.AccessibilityManager
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.compose.runtime.*
@@ -20,11 +22,37 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class AndroidFocusTest {
     @get:Rule val ui=createComposeRule()
+    private var originalFlags: Int? = null
+
+    @After fun restoreExploration() {
+        val flagsBefore = originalFlags ?: return
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        automation.serviceInfo = automation.serviceInfo.apply { flags = flagsBefore }
+    }
+
     private fun exercise(rtl:Boolean,frStatus:Boolean=false) {
         val list=if(rtl) listOf("الكل","مقبول","تم الإرسال","مرفوض") else if(frStatus)listOf("Tous","Accepté","Envoyé","Refusé") else listOf("1 j","7 j","30 j","90 j","180 j","365 j")
         val origin=if(rtl || frStatus) 0 else 1
         val events=java.util.concurrent.CopyOnWriteArrayList<Int>()
         val bridge=InstrumentationRegistry.getInstrumentation().uiAutomation
+        // Request touch exploration only on this instrumentation bridge. The
+        // platform owns accessibility focus, not the Compose input focus API.
+        val manager = InstrumentationRegistry.getInstrumentation().targetContext
+            .getSystemService(AccessibilityManager::class.java)!!
+        val before = bridge.serviceInfo
+        originalFlags = before.flags
+        val atStart = manager.isTouchExplorationEnabled
+        bridge.serviceInfo = before.apply {
+            flags = flags or AccessibilityServiceInfo.FLAG_REQUEST_TOUCH_EXPLORATION_MODE
+        }
+        val readyBy = SystemClock.elapsedRealtime() + 12000L
+        while (!manager.isTouchExplorationEnabled && SystemClock.elapsedRealtime() < readyBy) {
+            SystemClock.sleep(120)
+        }
+        Assert.assertTrue("Android touch exploration unavailable", manager.isTouchExplorationEnabled)
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().sendStatus(
+            1,android.os.Bundle().apply { putString("exploration", "before=$atStart after=" + manager.isTouchExplorationEnabled) }
+        )
         ui.setContent {
             val d=LocalDensity.current
             var current by remember { mutableIntStateOf(origin) }
@@ -62,7 +90,7 @@ class AndroidFocusTest {
             ui.onNodeWithText(name).performScrollTo().assertIsDisplayed()
             ui.waitForIdle()
             val node=target(name)
-            Assert.assertTrue("focus",node.isAccessibilityFocused || node.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS))
+            Assert.assertTrue("focus action after exploration (was $atStart) index $i",node.isAccessibilityFocused || node.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS))
             Assert.assertTrue("click",target(name,true).performAction(AccessibilityNodeInfo.ACTION_CLICK))
             ui.waitUntil(15000) { events.lastOrNull()==i }
             ui.waitForIdle()

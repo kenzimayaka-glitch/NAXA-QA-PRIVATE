@@ -61,5 +61,5 @@ if ! grep -q 'OK (3 tests)' "$tmp/status"; then
   adb logcat -b crash -d -t 100 | grep -E 'AndroidRuntime.*(sample.preview|Exception|Error|androidx.compose)' | cut -c1-180 | tail -15 || true
   adb shell dumpsys activity exit-info sample.preview | grep -E 'reason=|status=' | cut -c1-160 | head -6 || true
 fi
-grep -E 'OK \(|INSTRUMENTATION_CODE|FAILURES|AssertionError|Exception|Tests run|^at sample\.preview|^Time:|^Error:|^Caused by:' "$tmp/status" | cut -c1-200 | head -30 || true
+grep -E '^INSTRUMENTATION_STATUS: exploration=|OK \(|INSTRUMENTATION_CODE|FAILURES|AssertionError|Exception|Tests run|^at sample\.preview|^Time:|^Error:|^Caused by:' "$tmp/status" | cut -c1-200 | head -30 || true
 grep -q 'OK (3 tests)' "$tmp/status"
