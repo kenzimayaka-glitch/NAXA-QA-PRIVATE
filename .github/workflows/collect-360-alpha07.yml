@@ -292,7 +292,8 @@ jobs:
           EOF
           sha256sum src/main/java/{RecordDistribution,SectionBar}.kt
           printf '%s\n' android.useAndroidX=true 'org.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8' >gradle.properties
-          ./gradle-9.9.4/bin/gradle --no-daemon --max-workers=2 --console=plain assembleRelease testReleaseUnitTest --tests cm.naxa.collect.ViewsTest > log 2>&1 || { tail -80 log; exit 1; }
-          grep -E 'VIEW sdk|PASSED|FAILED|BUILD SUCCESS' log
+          ./gradle-9.9.4/bin/gradle --no-daemon --max-workers=2 --console=plain assembleRelease test > log 2>&1 || { tail -120 log; exit 1; }
+          grep -E 'VIEW sdk|PASSED|FAILED|BUILD SUCCESS|NO-SOURCE' log
+          test "$(grep -c 'VIEW sdk=' log)" = 6
           grep -E '(navigation3-|animation-|material3:material3:|BUILD SUCCESSFUL|kotlin-stdlib:)' log | sort -u | head -35 || true
           sha256sum build/outputs/aar/*aar
