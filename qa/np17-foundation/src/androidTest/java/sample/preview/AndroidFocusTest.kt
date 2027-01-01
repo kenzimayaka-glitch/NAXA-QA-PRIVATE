@@ -1,0 +1,80 @@
+package sample.preview
+
+import android.graphics.Rect
+import android.os.SystemClock
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.compose.runtime.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.*
+import androidx.compose.ui.unit.*
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import cm.naxa.app.presentation.ChoiceTrack
+import org.junit.*
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class AndroidFocusTest {
+    @get:Rule val ui=createComposeRule()
+    private fun exercise(rtl:Boolean) {
+        val list=if(rtl) listOf("الكل","مقبول","تم الإرسال","مرفوض") else listOf("1 j","7 j","30 j","90 j","180 j","365 j")
+        val origin=if(rtl) 0 else 1
+        val events=mutableListOf<Int>()
+        val bridge=InstrumentationRegistry.getInstrumentation().uiAutomation
+        ui.setContent {
+            val d=LocalDensity.current
+            var current by remember { mutableIntStateOf(origin) }
+            CompositionLocalProvider(
+                LocalDensity provides Density(d.density,if(rtl)2f else 1f),
+                LocalLayoutDirection provides if(rtl) LayoutDirection.Rtl else LayoutDirection.Ltr
+            ) {
+                MaterialTheme {
+                    Column(Modifier.fillMaxSize().safeDrawingPadding().padding(top=52.dp)) {
+                        Box(Modifier.width(244.dp)) {
+                            ChoiceTrack(list,current,true,!rtl) { events.add(it);current=it }
+                        }
+                    }
+                }
+            }
+        }
+        fun locate(n:AccessibilityNodeInfo?,label:String):AccessibilityNodeInfo? {
+            if(n==null) return null
+            if(n.isVisibleToUser && n.isClickable && n.text?.toString()==label) return n
+            for(i in 0 until n.childCount) locate(n.getChild(i),label)?.let { return it }
+            return null
+        }
+        fun target(label:String,focused:Boolean=false):AccessibilityNodeInfo {
+            val stop=SystemClock.elapsedRealtime()+12000
+            do {
+                val n=locate(bridge.rootInActiveWindow,label)
+                if(n!=null && (!focused || n.isAccessibilityFocused)) return n
+                SystemClock.sleep(180)
+            } while(SystemClock.elapsedRealtime()<stop)
+            error(if(focused)"focus missing" else "named action missing")
+        }
+        ui.waitForIdle()
+        for(i in listOf(list.lastIndex,origin)) {
+            val name=list[i]
+            ui.onNodeWithText(name).performScrollTo().assertIsDisplayed()
+            ui.waitForIdle()
+            val node=target(name)
+            Assert.assertTrue("focus",node.isAccessibilityFocused || node.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS))
+            Assert.assertTrue("click",target(name,true).performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            ui.waitUntil(15000) { events.lastOrNull()==i }
+            ui.waitForIdle()
+            ui.onNodeWithText(name).assertIsSelected().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+            val active=target(name,true)
+            val rect=Rect()
+            active.getBoundsInScreen(rect)
+            Assert.assertTrue("touch area "+rect,rect.width()>=48 && rect.height()>=48 && rect.left>=0 && rect.right<=320)
+            Assert.assertTrue("selection",active.isSelected || active.isChecked)
+        }
+        ui.runOnIdle { Assert.assertEquals(listOf(list.lastIndex,origin),events) }
+    }
+    @Test fun periodViaAndroid() = exercise(false)
+    @Test fun statusViaAndroidRtl() = exercise(true)
+}

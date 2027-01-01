@@ -1,6 +1,6 @@
 import java.security.MessageDigest
 plugins {
-    id("com.android.application") version "9.7.0-alpha02"
+    id("com.android.application") version "9.7.0-alpha03"
     id("org.jetbrains.kotlin.plugin.compose") version "2.5.20-Beta1"
     id("org.jetbrains.kotlin.plugin.serialization") version "2.5.20-Beta1"
 }
@@ -9,6 +9,7 @@ android {
     compileSdk { version = release(37) { minorApiLevel = 2 } }
     defaultConfig {
         minSdk = 26
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         targetSdk = 35
     }
     testOptions { unitTests.isIncludeAndroidResources = true }
@@ -19,6 +20,9 @@ android {
     }
 }
 dependencies {
+    androidTestImplementation("androidx.test:runner:1.8.0-alpha04")
+    androidTestImplementation("androidx.test.ext:junit:1.4.0-alpha04")
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4:1.14.0-alpha03")
     implementation("androidx.compose.material:material-icons-extended:1.7.8")
     testImplementation("androidx.compose.ui:ui-test-junit4:1.14.0-alpha03")
     debugImplementation("androidx.compose.ui:ui-test-manifest:1.14.0-alpha03")

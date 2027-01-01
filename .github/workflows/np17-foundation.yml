@@ -9,26 +9,12 @@ jobs:
   synthetic:
     if: github.repository == 'kenzimayaka-glitch/NAXA-QA-PRIVATE' && github.event.repository.private == false
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 23
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           sparse-checkout: qa/np17-foundation
           persist-credentials: false
-      - name: Resolve preview graph on an isolated sample
+      - name: Validate accessibility events on a synthetic API 35 device
         working-directory: qa/np17-foundation
-        run: |
-          set -euo pipefail
-          export JAVA_HOME="$JAVA_HOME_17_X64"
-          export PATH="$JAVA_HOME/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
-          echo "89683d336e07bc1109b536fd8c95871508c8b5eb4f23726c6a8d30131f58a67e  src/main/java/sample/preview/Dispensary.kt" | sha256sum -c -
-          python3 -u versions.py
-          sdkmanager --list | grep -E 'platforms;android-37|build-tools;37' | head -25 || true
-          sdkmanager "platforms;android-37.2" > "$RUNNER_TEMP/sdk" 2>&1 || tail -5 "$RUNNER_TEMP/sdk"
-          ls -1 "$ANDROID_HOME/platforms"
-          test -d "$ANDROID_HOME/platforms/android-37.2"
-          url=https://services.gradle.org/distributions/gradle-9.9.4-bin.zip
-          curl -fsSL "$url" -o "$RUNNER_TEMP/tool.zip"
-          echo "$(curl -fsSL "$url.sha256")  $RUNNER_TEMP/tool.zip" | tee /dev/stderr | sha256sum -c -
-          unzip -q "$RUNNER_TEMP/tool.zip" -d "$RUNNER_TEMP"
-          "$RUNNER_TEMP/gradle-9.9.4/bin/gradle" --no-daemon --no-build-cache --max-workers=2 --console=plain testDebugUnitTest --tests '*StationTest.periodReturn*' --tests '*StationTest.largeRtlReturn*'
+        run: bash floor.sh
