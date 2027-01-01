@@ -1,4 +1,4 @@
-name: Loyable Android 360 - Synthetic multi-module compile
+name: Loyable Android 360 - Room metadata compatibility
 on:
   push:
     branches: ['qa/loyable-360-p2-dffc0a0a']
@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - name: Synthetic multi-module compile
+      - name: Room metadata compatibility
         shell: bash
         run: |
           set -euo pipefail
@@ -118,6 +118,7 @@ jobs:
               implementation("androidx.room:room-runtime:2.8.5")
               implementation("androidx.room:room-ktx:2.8.5")
               add("kapt","androidx.room:room-compiler:2.8.5")
+              add("kapt","org.jetbrains.kotlin:kotlin-metadata-jvm:2.5.20-Beta1")
               implementation("org.jetbrains.kotlinx:kotlinx-serialization-core:1.13.0")
               implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
               implementation("com.google.zxing:core:3.5.3")
