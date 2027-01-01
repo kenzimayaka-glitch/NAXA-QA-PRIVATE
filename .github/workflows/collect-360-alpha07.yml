@@ -17,6 +17,17 @@ jobs:
           tmp=$(mktemp -d)
           trap 'rm -rf "$tmp"' EXIT
           cd "$tmp"
+          export GIT_TERMINAL_PROMPT=0
+          git init -q source
+          cd source
+          git -c credential.helper= fetch --no-tags -q --depth=1 --filter=blob:none https://github.com/audreymendomo23-netizen/FAMILLE-NAXA.git c61c6994765df87b1715a9cd661ac40e29cb411c
+          test "$(git rev-parse FETCH_HEAD:apps/android/naxa-collect)" = "de8728a8e3e7c8dff35411ca41a4fee54a9e5469"
+          git remote add origin https://github.com/audreymendomo23-netizen/FAMILLE-NAXA.git
+          git config remote.origin.promisor true
+          git config remote.origin.partialclonefilter blob:none
+          git -c credential.helper= checkout -q FETCH_HEAD -- apps/android/naxa-collect/{settings.gradle.kts,gradle.properties,app/build.gradle.kts,app/src/main,app/src/release,app/src/hosted}
+          cd apps/android/naxa-collect
+          echo 'PUBLIC SOURCE c61c6994765df87b1715a9cd661ac40e29cb411c PRODUCT de8728a8e3e7c8dff35411ca41a4fee54a9e5469'
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           export JAVA_HOME="$JAVA_HOME_21_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
@@ -27,50 +38,19 @@ jobs:
           curl -fsSL --retry 2 "$dist" -o gradle.zip
           printf '%s  gradle.zip\n' "$(curl -fsSL "$dist.sha256")" | sha256sum -c -
           sha256sum gradle.zip
-          unzip -q gradle.zip
-          cat >settings.gradle.kts <<'END'
-          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
-          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
-          rootProject.name="CollectPublicProbe"
-          END
-          cat >build.gradle.kts <<'END'
-          plugins {
-           id("com.android.library") version "9.7.0-alpha03"
-           id("org.jetbrains.kotlin.android") version "2.5.20-Beta1" apply false
-           id("org.jetbrains.kotlin.plugin.compose") version "2.5.20-Beta1"
+          unzip -q gradle.zip -d "$tmp"
+
+          "$tmp/gradle-9.9.4/bin/gradle" --no-daemon --max-workers=2 --console=plain :app:assembleRelease :app:dependencies --configuration releaseRuntimeClasspath > "$tmp/log" 2>&1 || {
+           python3 - "$tmp/log" <<'PY'
+          import sys,re
+          for s in open(sys.argv[1]):
+           if re.search('^e:|^E:|^> |^FAILURE|^A problem|^Execution failed|^Could not|^Script compilation|^Build file|^ERROR:|^Plugin |^An exception|^\* What',s):
+            if not any(x in s.lower() for x in ('token','secret','password','credential','https://')): print(s[:230].strip())
+          PY
+           exit 1
           }
-          android {
-           namespace="sample.collect"
-           compileSdk { version=release(37) { minorApiLevel=2 } }
-           defaultConfig { minSdk=26 }
-           buildFeatures { compose=true }
-          }
-          dependencies {
-           implementation(platform("androidx.compose:compose-bom-alpha:2026.12.01"))
-           implementation("androidx.compose.material3:material3:1.6.0-alpha03")
-           implementation("androidx.activity:activity-compose:1.14.0-alpha03")
-           implementation("androidx.navigation3:navigation3-runtime:1.3.0-alpha07")
-           implementation("androidx.navigation3:navigation3-ui:1.3.0-alpha07")
-           implementation("androidx.compose.animation:animation:1.14.0-alpha03")
-           implementation("androidx.compose.animation:animation-core:1.14.0-alpha03")
-           implementation("androidx.compose.animation:animation-graphics:1.14.0-alpha03")
-          }
-          END
-          mkdir -p src/main/java
-          echo '<manifest />' > src/main/AndroidManifest.xml
-          cat >src/main/java/Sample.kt <<'END'
-          package sample.collect
-          import androidx.compose.runtime.*
-          import androidx.navigation3.runtime.*
-          import androidx.navigation3.ui.NavDisplay
-          import androidx.compose.material3.Text
-          private data object Page : NavKey
-          @Composable internal fun Sample() {
-              val stack = remember { NavBackStack<NavKey>(Page) }
-              NavDisplay(backStack = stack, onBack = {}, entryProvider = entryProvider { entry<Page> { Text("Sample") } })
-          }
-          END
-          printf '%s\n' android.useAndroidX=true 'org.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8' >gradle.properties
-          ./gradle-9.9.4/bin/gradle --no-daemon --max-workers=2 --console=plain assembleRelease dependencies --configuration releaseRuntimeClasspath > log 2>&1 || { tail -80 log; exit 1; }
-          grep -E '(navigation3-|animation-|material3:material3:|BUILD SUCCESSFUL|kotlin-stdlib:)' log | sort -u | head -35 || true
-          sha256sum build/outputs/aar/*aar
+          grep -E 'navigation3-ui-android:|animation-android:|material3-android:|lifecycle-runtime-android:|savedstate-android:|BUILD SUCCESSFUL' "$tmp/log" | sed -E 's/.*(androidx[^ ]+).*/\1/' | sort -u | tail -20
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          sha256sum "$apk"
+          stat -c %s "$apk"
+          "$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging "$apk" | grep -E "^package:|^sdkVersion:|^application-label:|^launchable-activity:" | cut -c1-105
