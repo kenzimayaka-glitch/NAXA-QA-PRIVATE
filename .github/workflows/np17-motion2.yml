@@ -15,6 +15,6 @@ jobs:
         with:
           sparse-checkout: qa/np17-foundation
           persist-credentials: false
-      - name: Exercise only new return and layout cases
+      - name: Check the public two-way control and disabled states only
         working-directory: qa/np17-foundation
         run: bash motion2.sh
