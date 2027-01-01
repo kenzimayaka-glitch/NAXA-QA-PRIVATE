@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [26]
+        api: [26, 35]
     env:
       API: ${{ matrix.api }}
     steps:
@@ -28,64 +28,6 @@ jobs:
           curl -fsSL "$url" -o graph.zip
           echo "$(curl -fsSL "$url.sha256")  graph.zip" | sha256sum -c -
           unzip -q graph.zip
-          cd "$RUNNER_TEMP"
-          url="https://services.gradle.org/distributions/gradle-8.14.3-bin.zip"
-          curl -fsSL "$url" -o tools.zip
-          echo "$(curl -fsSL "$url.sha256")  tools.zip" | sha256sum -c -
-          unzip -q tools.zip
-          export ANDROID_SDK="$ANDROID_HOME"
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;35.0.0' 'ndk;21.4.7075529' >/dev/null
-          git init -q desk-reader
-          cd desk-reader
-          sha=229212fdf5842191d0a93fc95d9ca1423b346866
-          git fetch -q --no-tags --depth=1 https://github.com/google/talkback.git "$sha"
-          git checkout -q --detach FETCH_HEAD
-          test "$(git rev-parse HEAD)" = "$sha"
-          grep -Fq 'TfPu_release_16_2' version.gradle
-          test "$(git hash-object shared.gradle)" = c783e539d04078e89ffdcfa1c22f7d0a5342db45
-          test "$(git hash-object talkback/src/main/AndroidManifest.xml)" = c873e354c26a1b7f472dd77a975a6960562ff85f
-          python3 - <<'PY'
-          from pathlib import Path
-          g=Path('shared.gradle')
-          old='abiFilters "armeabi-v7a", "arm64-v8a"'
-          assert g.read_text().count(old)==1
-          g.write_text(g.read_text().replace(old,'abiFilters "x86"'))
-          m=Path('talkback/src/main/AndroidManifest.xml')
-          z=m.read_text()
-          intent='<intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>'
-          assert "android.intent.action.TTS_SERVICE" not in z
-          m.write_text(z.replace('<queries>','<queries>'+intent,1) if '<queries>' in z else z.replace('</manifest>','<queries>'+intent+'</queries></manifest>'))
-          PY
-          printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
-          cat > mirror.gradle <<'EOF'
-          def googleCentral = { allRepos ->
-              allRepos.withType(org.gradle.api.artifacts.repositories.MavenArtifactRepository).configureEach { rep ->
-                  if(rep.url?.host == "repo.maven.apache.org") rep.url=java.net.URI.create("https://maven-central.storage-download.googleapis.com/maven2/")
-              }
-          }
-          gradle.settingsEvaluated { settings ->
-              googleCentral(settings.pluginManagement.repositories)
-              googleCentral(settings.dependencyResolutionManagement.repositories)
-          }
-          allprojects {p ->
-              googleCentral(p.buildscript.repositories)
-              googleCentral(p.repositories)
-          }
-          EOF
-          if ! "$RUNNER_TEMP/gradle-8.14.3/bin/gradle" --no-daemon --max-workers=2 --console=plain -I "$PWD/mirror.gradle" -Dorg.gradle.parallel=false :assemblePhoneDebug > "$RUNNER_TEMP/reader.log" 2>&1; then
-            tail -36 "$RUNNER_TEMP/reader.log"
-            exit 1
-          fi
-          mapfile -t builds < <(find build/outputs/apk/phone/debug -type f -name '*.apk')
-          test "${#builds[@]}" = 1
-          tool="$ANDROID_HOME/build-tools/35.0.0"
-          "$tool/apksigner" verify "${builds[0]}"
-          "$tool/aapt" dump badging "${builds[0]}" > "$RUNNER_TEMP/meta"
-          grep -q "^package: name='com.android.talkback'" "$RUNNER_TEMP/meta"
-          grep -q "versionName='TfPu_release_16_2" "$RUNNER_TEMP/meta"
-          cp "${builds[0]}" "$RUNNER_TEMP/reader.apk"
-          echo "Reader $sha"
-          cd "$RUNNER_TEMP"
           bin="$ANDROID_HOME/cmdline-tools/latest/bin"
           arch=x86_64
           if [ "$API" = 26 ]; then arch=x86; fi
@@ -476,130 +418,96 @@ jobs:
           cat > src/androidTest/java/DeskFlowTest.kt <<'EOF'
           package cm.naxa.naxahotel
           import androidx.compose.foundation.layout.*
+          import androidx.compose.foundation.rememberScrollState
+          import androidx.compose.foundation.verticalScroll
           import androidx.compose.material3.*
           import androidx.compose.runtime.*
+          import androidx.compose.runtime.saveable.rememberSaveable
           import androidx.compose.ui.Modifier
+          import androidx.compose.ui.graphics.toPixelMap
           import androidx.compose.ui.platform.*
           import androidx.compose.ui.test.*
-          import androidx.compose.ui.test.junit4.createComposeRule
+          import androidx.compose.ui.test.junit4.createAndroidComposeRule
+          import androidx.compose.ui.test.junit4.StateRestorationTester
+          import androidx.activity.ComponentActivity
+          import androidx.activity.BackEventCompat
           import androidx.compose.ui.unit.*
-          import androidx.test.platform.app.InstrumentationRegistry
-          import android.app.UiAutomation
-          import android.view.accessibility.AccessibilityNodeInfo
-          import android.view.accessibility.AccessibilityManager
-          import android.os.ParcelFileDescriptor
+          import androidx.navigation3.runtime.*
+          import androidx.navigation3.ui.NavDisplay
+          import java.time.LocalDate
           import org.junit.*
           import org.junit.Assert.*
           
-          class ReaderTest{
-              private val screen=createComposeRule()
-              private val connection=object:org.junit.rules.ExternalResource(){
-                  override fun before(){InstrumentationRegistry.getInstrumentation().getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)}
-              }
-              @get:Rule val chain=org.junit.rules.RuleChain.outerRule(connection).around(screen)
+          class DeskFlowTest{
+              @get:Rule val ui=createAndroidComposeRule<ComponentActivity>()
+              val base=LocalDate.of(2028,2,25)
+              val languages=listOf("fr","en","ar")
+              fun node(id:String)=ui.onNodeWithTag(id)
+              fun click(id:String){node(id).performScrollTo().assertIsDisplayed().performClick();ui.waitForIdle()}
           
-              @Test fun calendarAdvancesByFocus(){
-                  val inst=InstrumentationRegistry.getInstrumentation()
-                  val auto=inst.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
-                  val manager=checkNotNull(inst.targetContext.getSystemService(AccessibilityManager::class.java))
-                  val pkg=inst.targetContext.packageName
-                  fun reader()=manager.isTouchExplorationEnabled && manager.getEnabledAccessibilityServiceList(-1).any{it.id.startsWith("com.android.talkback/")}
-                  screen.waitUntil(20000){reader()}
-                  assertTrue(inst.targetContext.resources.configuration.fontScale>=1.99f)
-                  fun search(v:AccessibilityNodeInfo?,label:String):AccessibilityNodeInfo?{
-                      if(v==null)return null
-                      if(v.isEnabled && v.isVisibleToUser && v.packageName?.toString()==pkg && (v.text?.toString()==label || v.contentDescription?.toString()==label)){
-                          var target:AccessibilityNodeInfo?=v
-                          while(target!=null && !target.isClickable)target=target.parent
-                          return target
-                      }
-                      for(i in 0 until v.childCount)search(v.getChild(i),label)?.let{return it}
-                      return null
-                  }
-                  fun hits(i:Int):Int {
-                      val fd=auto.executeShellCommand("logcat -d -v raw -s HotelSyntheticVoice:I")
-                      return ParcelFileDescriptor.AutoCloseInputStream(fd).bufferedReader().useLines{ lines->lines.count{it.trim()=="HEARD_$i"}}
-                  }
-                  var index by mutableIntStateOf(0)
-                  val next=listOf("Nuit suivante","Next night","الليلة التالية")
-                  screen.setContent {
-                      val i=index
-                      key(i){
-                          CompositionLocalProvider(LocalLayoutDirection provides if(i==2)LayoutDirection.Rtl else LayoutDirection.Ltr){
-                              MaterialTheme(typography=hotelType(),shapes=hotelShapes){
-                                  Surface(Modifier.fillMaxSize()){
-                                      Column(Modifier.safeDrawingPadding().widthIn(max=310.dp)){
-                                          Text(if(motionAllowed()) "motion" else "still",Modifier.testTag("motion"))
-                                          Box(Modifier.width(300.dp)){
-                                              SuiteWeek(listOf("A"),List(7){"D$it"},"A","-",next[i]){_,n,m->Text("A$n",m)}
-                                          }
-                                      }
-                                  }
+              @Test fun detailRestoresDayAndSelection(){
+                  val state=StateRestorationTester(ui)
+                  state.setContent{
+                      MaterialTheme{
+                          Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState())){
+                              Box(Modifier.width(160.dp)){
+                                  SuiteWeek(listOf("A"),List(7){"D$it"},"A","Previous","Next"){_,n,m->Text("A$n",m)}
                               }
+                              var offset by rememberSaveable{mutableIntStateOf(0)}
+                              NightPlan(base,List(30){it%2},1,offset){offset=it/5*5}
+                              Button(onClick={offset=5},modifier=Modifier.testTag("page")){Text("5")}
                           }
                       }
                   }
-                  for(i in next.indices){
-                      screen.runOnIdle{index=i}
-                      screen.onNodeWithTag("motion").assertTextEquals("still")
-                      screen.onNodeWithTag("week-current").assertTextEquals("D0")
-                      fun control()=search(auto.rootInActiveWindow,next[i])
-                      screen.waitUntil(12000){control()!=null}
-                      android.os.SystemClock.sleep(1300)
-                      control()?.takeIf{it.isAccessibilityFocused}?.performAction(AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS)
-                      screen.waitUntil(5000){control()?.isAccessibilityFocused==false}
-                      val mark=hits(i)
-                      assertTrue(checkNotNull(control()).performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS))
-                      screen.waitUntil(8500){control()?.isAccessibilityFocused==true}
-                      println("READER_FOCUS $i")
-                      screen.waitUntil(18000){hits(i)>mark}
-                      val current=checkNotNull(control())
-                      assertTrue(reader() && current.isAccessibilityFocused && current.isEnabled && current.packageName?.toString()==pkg)
-                      assertTrue(current.performAction(AccessibilityNodeInfo.ACTION_CLICK))
-                      screen.waitUntil(5000){screen.onAllNodesWithText("D1").fetchSemanticsNodes().isNotEmpty()}
-                      screen.onNodeWithTag("week-current").assertTextEquals("D1")
-                      println("READER_CONFIRMED $i")
+                  click("week-next")
+                  click("page")
+                  click("night-row-9")
+                  state.emulateSavedInstanceStateRestore()
+                  node("week-current").performScrollTo().assertIsDisplayed().assertTextEquals("D1")
+                  node("night-row-9").performScrollTo().assertIsDisplayed().assertIsSelected()
+                  node("night-row-5").assertIsNotSelected()
+                  node("night-row-4").assertDoesNotExist()
+              }
+              @Test fun backFromDatedDetail(){
+                  var popped=0
+                  ui.setContent{
+                      val graph=rememberNavBackStack(EntryPlace.HOME)
+                      NavDisplay(backStack=graph,onBack={if(graph.size>1){popped++;graph.removeAt(graph.lastIndex)}},entryProvider={place->
+                          NavEntry(place){
+                              Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState())){
+                                  if(place==EntryPlace.HOME){
+                                      Button(onClick={graph.add(WorkPlace("B",true))},modifier=Modifier.testTag("open")){Text("Open")}
+                                  } else {
+                                      NightPlan(base,List(30){it%2},1,0){}
+                                  }
+                              }
+                          }
+                      })
                   }
+                  click("open")
+                  click("night-row-4")
+                  val dispatch=ui.activity.onBackPressedDispatcher
+                  if(android.os.Build.VERSION.SDK_INT>=34){
+                      fun preview(){
+                          ui.runOnIdle{dispatch.dispatchOnBackStarted(BackEventCompat(0f,240f,0f,BackEventCompat.EDGE_LEFT))}
+                          ui.waitForIdle()
+                          ui.runOnIdle{dispatch.dispatchOnBackProgressed(BackEventCompat(160f,240f,.55f,BackEventCompat.EDGE_LEFT))}
+                          ui.waitForIdle()
+                      }
+                      preview()
+                      ui.runOnIdle{dispatch.dispatchOnBackCancelled()}
+                      ui.waitForIdle()
+                      assertEquals(0,popped)
+                      node("night-row-4").assertIsSelected()
+                      preview()
+                  }
+                  ui.runOnIdle{dispatch.onBackPressed()}
+                  ui.waitForIdle()
+                  assertEquals(1,popped)
+                  node("open").assertIsDisplayed()
+                  node("night-row-4").assertDoesNotExist()
               }
           }
-          EOF
-          cat > src/androidTest/java/SilentProbe.kt <<'EOF'
-          package org.example.preview
-          import android.speech.tts.*
-          import android.media.AudioFormat
-          class SilentProbe:TextToSpeechService(){
-              override fun onIsLanguageAvailable(a:String?,b:String?,c:String?)=TextToSpeech.LANG_AVAILABLE
-              override fun onLoadLanguage(a:String?,b:String?,c:String?)=TextToSpeech.LANG_AVAILABLE
-              override fun onGetLanguage()=arrayOf("eng","USA","")
-              override fun onStop(){}
-              override fun onSynthesizeText(r:SynthesisRequest,sink:SynthesisCallback){
-                  if(packageManager.getPackageUid("com.android.talkback",0)!=r.callerUid){sink.error();return}
-                  val spoken=r.charSequenceText.toString()
-                  listOf("Nuit suivante","Next night","الليلة التالية").forEachIndexed { i,s->
-                      if(spoken.contains(s,true)) android.util.Log.i("HotelSyntheticVoice","HEARD_$i")
-                  }
-                  sink.start(16000,AudioFormat.ENCODING_PCM_16BIT,1)
-                  val silence=ByteArray(minOf(320,sink.maxBufferSize))
-                  sink.audioAvailable(silence,0,silence.size)
-                  sink.done()
-              }
-          }
-          EOF
-          mkdir -p src/androidTest/res/xml
-          echo '<tts-engine xmlns:android="http://schemas.android.com/apk/res/android"/>' > src/androidTest/res/xml/silent.xml
-          cat > src/androidTest/AndroidManifest.xml <<'EOF'
-          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-              <queries><package android:name="com.android.talkback"/></queries>
-              <application>
-                  <service android:name="org.example.preview.SilentProbe" android:exported="true" android:process=":speech">
-                      <intent-filter>
-                          <action android:name="android.intent.action.TTS_SERVICE"/>
-                          <category android:name="android.intent.category.DEFAULT"/>
-                      </intent-filter>
-                      <meta-data android:name="android.speech.tts" android:resource="@xml/silent"/>
-                  </service>
-              </application>
-          </manifest>
           EOF
           ../gradle-9.9.4/bin/gradle --no-daemon assembleDebugAndroidTest
           timeout 120 adb -s emulator-5554 wait-for-device
@@ -610,23 +518,5 @@ jobs:
           apk=$(find build/outputs/apk/androidTest -name '*.apk' -print -quit)
           test -n "$apk"
           adb -s emulator-5554 install -t "$apk"
-          adb -s emulator-5554 install -r -t "$RUNNER_TEMP/reader.apk"
-          adb -s emulator-5554 shell settings put system font_scale 2.0
-          adb -s emulator-5554 shell settings put secure tts_default_synth org.example.preview.test
-          adb -s emulator-5554 shell dumpsys package com.android.talkback > "$RUNNER_TEMP/package.txt"
-          mapfile -t readers < <(grep -oE 'com[.]android[.]talkback/[a-zA-Z0-9_.]+[.]TalkBackService' "$RUNNER_TEMP/package.txt" | sort -u)
-          test "${#readers[@]}" = 1
-          echo "Reader service: ${readers[0]}"
-          adb -s emulator-5554 shell settings put secure enabled_accessibility_services "${readers[0]}"
-          adb -s emulator-5554 shell settings put secure accessibility_enabled 1
-          for i in {1..24}; do
-            sleep 2
-            adb -s emulator-5554 shell dumpsys activity services com.android.talkback > "$RUNNER_TEMP/service"
-            if grep -q TalkBackService "$RUNNER_TEMP/service"; then break; fi
-          done
-          grep -q TalkBackService "$RUNNER_TEMP/service"
-          echo "READER_BOUND"
-          sleep 9
-          adb -s emulator-5554 shell input keyevent 3
           adb -s emulator-5554 shell am instrument -w -r org.example.preview.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/report.txt"
-          grep -F 'OK (1 test)' "$RUNNER_TEMP/report.txt"
+          grep -F 'OK (2 tests)' "$RUNNER_TEMP/report.txt"
