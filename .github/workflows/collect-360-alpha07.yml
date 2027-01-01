@@ -41,8 +41,10 @@ jobs:
           }
           android {
            namespace="sample.collect"
+           sourceSets.getByName("main").kotlin.srcDir("src/hosted/java")
            compileSdk { version=release(37) { minorApiLevel=2 } }
            defaultConfig { minSdk=26 }
+           compileOptions { sourceCompatibility=JavaVersion.VERSION_17; targetCompatibility=JavaVersion.VERSION_17 }
            buildFeatures { compose=true }
            testOptions { unitTests { isIncludeAndroidResources=true } }
           }
@@ -67,90 +69,41 @@ jobs:
           END
           mkdir -p src/main/java
           echo '<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application android:theme="@android:style/Theme.Material.Light.NoActionBar"><activity android:name="androidx.activity.ComponentActivity" android:exported="false"/></application></manifest>' > src/main/AndroidManifest.xml
-          cat >src/main/java/Sample.kt <<'END'
-          package sample.collect
+          mkdir -p src/test/java src/hosted/java
+          cat >src/hosted/java/Sample.kt <<'EOF'
+          package cm.naxa.collect
           import androidx.compose.runtime.*
-          import androidx.navigation3.runtime.*
+          import androidx.navigation3.runtime.NavEntry
           import androidx.navigation3.ui.NavDisplay
           import androidx.compose.material3.Text
-          private data object Page : NavKey
-          @Composable internal fun Sample() {
-              val stack = remember { NavBackStack<NavKey>(Page) }
-              NavDisplay(backStack = stack, onBack = {}, entryProvider = entryProvider { entry<Page> { Text("Sample") } })
+          internal sealed interface CollectPage : androidx.navigation3.runtime.NavKey,java.io.Serializable {
+              data class Field(val index:Int):CollectPage
+              data class Site(val index:Int):CollectPage
           }
-          END
-          mkdir -p src/test/java
-          cat >src/main/java/RecordDistribution.kt <<'EOF'
-          package cm.naxa.collect
 
-          import androidx.compose.animation.core.*
-          import androidx.compose.foundation.*
-          import androidx.compose.foundation.layout.*
-          import androidx.compose.foundation.selection.toggleable
-          import androidx.compose.foundation.shape.CircleShape
-          import androidx.compose.material3.*
-          import androidx.compose.runtime.*
-          import androidx.compose.ui.Alignment
-          import androidx.compose.ui.Modifier
-          import androidx.compose.ui.draw.clip
-          import androidx.compose.ui.geometry.*
-          import androidx.compose.ui.graphics.Color
-          import androidx.compose.ui.graphics.drawscope.Stroke
-          import androidx.compose.ui.platform.testTag
-          import androidx.compose.ui.semantics.*
-          import androidx.compose.ui.unit.dp
-          import java.text.NumberFormat
 
-          /** A distribution over visible records only, never a monetary balance. */
-          @Composable
-          internal fun RecordDistribution(
-              states:List<String>,labelsByState:List<String>,parts:List<Int>,palette:List<Color>,
-              filter:String?,select:((String?)->Unit)?,number:NumberFormat,quiet:Boolean,
-              summary:@Composable ()->Unit
-          ){
-              val scheme=MaterialTheme.colorScheme
-              val total=parts.sum()
-              if(total<=0)return
-              Column(Modifier.fillMaxWidth()){
-                  Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(16.dp)){
-                      Column(Modifier.weight(1f)){summary()}
-                  val fill=remember{androidx.compose.animation.core.Animatable(if(quiet)1f else 0f)}
-                  LaunchedEffect(quiet){if(quiet)fill.snapTo(1f) else fill.animateTo(1f,tween(420))}
-                  Canvas(Modifier.size(88.dp).testTag("assigned-distribution").clearAndSetSemantics{}){
-                      val band=12.dp.toPx()
-                      var from=-90f
-                      for(k in parts.indices){
-                          val span=360f*parts[k]/total
-                          if(span>0f)drawArc(palette[k].copy(alpha=if(filter==null||filter==states[k])1f else .35f),
-                              from,span*fill.value,false,Offset(band/2,band/2),
-                              Size(size.width-band,size.height-band),style=Stroke(band))
-                          from+=span
-                      }
-                  }
-                  }
-                  if(select!=null){
-                      for(k in states.indices)if(parts[k]!=0 || filter==states[k]){
-                          val active=filter==states[k]
-                          Row(Modifier.fillMaxWidth().heightIn(min=48.dp)
-                              .background(if(active)scheme.primaryContainer else Color.Transparent)
-                              .toggleable(active,role=Role.Checkbox){select(if(it)states[k] else null)}
-                              .testTag("assigned-filter-"+states[k]).padding(horizontal=8.dp,vertical=6.dp),
-                              verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
-                              Spacer(Modifier.size(10.dp).clip(CircleShape).background(palette[k]))
-                              Text(labelsByState[k],Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
-                              if(active) Text("✓",Modifier.clearAndSetSemantics{})
-                              Text(number.format(parts[k]),style=MaterialTheme.typography.titleMedium.copy(fontFeatureSettings="tnum"))
-                          }
-                      }
-                      HorizontalDivider()
-                  }
-              }
+          @Composable internal fun Sample(quiet:Boolean,direction:Int) {
+              val stack=remember{mutableStateListOf(0)}
+              NavDisplay(backStack=stack.map{CollectPage.Site(it)},onBack={},
+                  predictivePopTransformSpec={event->
+                              androidx.compose.animation.MutableContentTransform {
+                                  initialContentTransform { bounds ->
+                                      if(!quiet){
+                                          val sign=when(event().swipeEdge){
+                                              androidx.navigationevent.NavigationEvent.EDGE_LEFT -> 1
+                                              androidx.navigationevent.NavigationEvent.EDGE_RIGHT -> -1
+                                              else -> direction
+                                          }
+                                          offset=androidx.compose.ui.unit.IntOffset((bounds.width*sign*event().progress.coerceIn(0f,1f)).toInt(),0)
+                                      }
+                                  }
+                              }
+                          },entryProvider={page:CollectPage.Site->NavEntry(page){Text(page.index.toString())}})
           }
           EOF
-          cat >src/main/java/SectionBar.kt <<'EOF'
+          cat >src/main/java/VisitCalendar.kt <<'EOF'
           package cm.naxa.collect
 
-          import androidx.compose.animation.core.*
           import androidx.compose.foundation.*
           import androidx.compose.foundation.layout.*
           import androidx.compose.foundation.selection.selectable
@@ -159,51 +112,70 @@ jobs:
           import androidx.compose.runtime.*
           import androidx.compose.ui.Alignment
           import androidx.compose.ui.Modifier
+          import androidx.compose.ui.draw.clip
           import androidx.compose.ui.graphics.Color
-          import androidx.compose.ui.graphics.graphicsLayer
+          import androidx.compose.ui.platform.LocalDensity
           import androidx.compose.ui.platform.testTag
           import androidx.compose.ui.semantics.*
           import androidx.compose.ui.unit.dp
+          import java.text.NumberFormat
+          import java.time.YearMonth
+          import java.time.format.DateTimeFormatter
+          import java.util.Locale
 
-          @Composable internal fun SectionBar(labels:List<String>,selected:Int,rail:Boolean,dense:Boolean,go:(Int)->Unit,
-              draw:@Composable (Int,Color)->Unit){
-              val colors=MaterialTheme.colorScheme
-              @Composable fun symbol(i:Int){
-                  val quiet=!android.animation.ValueAnimator.areAnimatorsEnabled() ||
-                      androidx.compose.ui.platform.LocalContext.current.getSystemService(android.view.accessibility.AccessibilityManager::class.java)?.isTouchExplorationEnabled==true
-                  val progress by animateFloatAsState(if(selected==i)1f else 0f,tween(if(quiet)0 else 185),label="section")
-                  val ink=when{ i==2->colors.onPrimary; selected==i->colors.primary; else->colors.onSurface }
-                  Box(Modifier.size(if(i==2)46.dp else 36.dp)
-                      .graphicsLayer { scaleX=.94f+.06f*progress;scaleY=scaleX }
-                      .background(if(i==2)colors.primary else Color.Transparent,RoundedCornerShape(14.dp)),contentAlignment=Alignment.Center){
-                      draw(i,ink)
+          internal data class VisitCell(val day:Int,val count:Int,val declared:String)
+
+          @Composable internal fun VisitCalendar(days:List<VisitCell>,month:YearMonth,en:Boolean,ar:Boolean,locale:Locale){
+              val byDay=remember(days){days.associateBy{it.day}}
+              val peak=days.maxOfOrNull{it.count}?.coerceAtLeast(1)?:return
+              var chosen by remember(month,days){mutableIntStateOf(days.last().day)}
+              val first=month.atDay(1)
+              val offset=(first.dayOfWeek.value-java.time.temporal.WeekFields.of(locale).firstDayOfWeek.value+7)%7
+              val number=remember(locale){NumberFormat.getIntegerInstance(locale)}
+              val fmt=remember(locale){DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.LONG).withLocale(locale)}
+              val scheme=MaterialTheme.colorScheme
+              fun t(fr:String,eng:String,arabic:String)=if(ar)arabic else if(en)eng else fr
+              Text(t("Visites consignées par jour","Visits recorded by day","الزيارات المسجلة يوميًا"),
+                  Modifier.semantics{heading()},style=MaterialTheme.typography.titleMedium)
+              Text(t("Intensité selon le nombre de visites. Un tiret indique une journée sans saisie.",
+                  "The shade shows visit volume. A dash means no entry.","تعبّر شدة اللون عن عدد الزيارات. تعني الشرطة عدم وجود تسجيل."),
+                  style=MaterialTheme.typography.bodySmall)
+              val side=if(LocalDensity.current.fontScale>1.4f)84.dp else 60.dp
+              val scroll=rememberScrollState()
+              LaunchedEffect(month,chosen,scroll.maxValue){
+                  if(scroll.maxValue in 1 until Int.MAX_VALUE) {
+                      val column=(offset+chosen-1)%7
+                      scroll.scrollTo(scroll.maxValue*column/6)
                   }
               }
-              @Composable fun destination(i:Int,mod:Modifier){
-                  val active=i==selected
-                  Column(mod.heightIn(min=60.dp).selectable(active,role=Role.Tab,onClick={go(i)})
-                      .testTag("collect-tab-"+i).semantics{if(dense)contentDescription=labels[i]}
-                      .padding(vertical=4.dp),horizontalAlignment=Alignment.CenterHorizontally,
-                      verticalArrangement=Arrangement.spacedBy(3.dp,Alignment.CenterVertically)){
-                      symbol(i)
-                      if(!dense)Text(labels[i],style=MaterialTheme.typography.labelSmall,
-                          textAlign=androidx.compose.ui.text.style.TextAlign.Center)
-                      Box(Modifier.width(if(active)24.dp else 0.dp).height(3.dp).background(colors.primary,RoundedCornerShape(4.dp)))
-                  }
-              }
-              if(rail){
-                  Column(Modifier.width(if(dense)80.dp else 112.dp).fillMaxHeight().background(colors.surfaceContainerLow)
-                      .navigationBarsPadding().verticalScroll(rememberScrollState()).testTag("collect-rail"),
-                      verticalArrangement=Arrangement.spacedBy(8.dp)){
-                      labels.indices.forEach{destination(it,Modifier.fillMaxWidth())}
-                  }
-              }else{
-                  Column(Modifier.fillMaxWidth().background(colors.surface).navigationBarsPadding().testTag("collect-bar")){
-                      HorizontalDivider()
-                      Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                          labels.indices.forEach{destination(it,Modifier.weight(1f))}
+              Column(Modifier.horizontalScroll(scroll).testTag("activity-calendar")){
+                  for(week in 0 until (offset+month.lengthOfMonth()+6)/7){
+                      Row {
+                          for(col in 0..6){
+                              val d=week*7+col-offset+1
+                              if(d !in 1..month.lengthOfMonth()){Spacer(Modifier.width(side));continue}
+                              val row=byDay[d]
+                              val selectedDay=chosen==d && row!=null
+                              val info=fmt.format(month.atDay(d))+" · "+(if(row==null)t("Sans saisie","No entry","دون تسجيل")
+                                  else t("Visites","Visits","زيارات")+" "+number.format(row.count))
+                              val intensity=(row?.count?:0).toFloat()/peak
+                              val cell=Modifier.width(side).heightIn(min=56.dp).padding(2.dp).clip(RoundedCornerShape(8.dp))
+                                  .background(if(selectedDay)scheme.primary else scheme.primary.copy(alpha=intensity*.20f))
+                              val control=if(row==null)cell else cell.testTag("calendar-day-"+d).selectable(selectedDay,role=Role.RadioButton){chosen=d}
+                              Column(control.semantics(mergeDescendants=true){contentDescription=info}.padding(4.dp),
+                                  horizontalAlignment=Alignment.CenterHorizontally){
+                                  val ink=if(selectedDay)scheme.onPrimary else scheme.onSurface
+                                  Text(number.format(d),Modifier.clearAndSetSemantics{},style=MaterialTheme.typography.labelSmall,color=ink)
+                                  Text(row?.let{number.format(it.count)}?:"—",Modifier.clearAndSetSemantics{},color=ink,style=MaterialTheme.typography.titleSmall)
+                              }
+                          }
                       }
                   }
+              }
+              byDay[chosen]?.let { day ->
+                  Text(fmt.format(month.atDay(day.day))+" · "+day.declared+t(" déclarés, sans confirmation d’encaissement",
+                      " reported, receipt of funds unconfirmed"," مصرح بها دون تأكيد القبض"),
+                      Modifier.testTag("activity-selection").semantics{liveRegion=LiveRegionMode.Polite},style=MaterialTheme.typography.titleMedium)
               }
           }
           EOF
@@ -235,65 +207,36 @@ jobs:
           @LooperMode(LooperMode.Mode.PAUSED)
           class ViewsTest {
               @get:Rule val ui=createAndroidComposeRule<ComponentActivity>()
-              @Test fun compactAndRail(){
-                  var lang by mutableIntStateOf(0)
-                  var rail by mutableStateOf(false)
-                  var chosen by mutableIntStateOf(0)
-                  var filter by mutableStateOf<String?>(null)
-                  val captions=listOf(listOf("Contesté","En attente","Vérifié","Clos"),
-                      listOf("Disputed","Pending","Checked","Closed"),listOf("محل نزاع","قيد الانتظار","تم التحقق","مغلق"))
+              @Test fun visitDays(){
+                  var month by mutableStateOf(java.time.YearMonth.of(2026,12))
+                  val days=listOf(VisitCell(1,2,"500 FCFA"),VisitCell(2,1,"0 FCFA"))
                   ui.setContent{
-                      val rtl=lang==2
-                      CompositionLocalProvider(LocalLayoutDirection provides if(rtl)LayoutDirection.Rtl else LayoutDirection.Ltr,
-                          LocalDensity provides Density(LocalDensity.current.density,if(lang==0)1f else 2f)){
-                          MaterialTheme(colorScheme=if(lang==1)darkColorScheme() else lightColorScheme()){
-                              Surface(Modifier.fillMaxSize()){
-                                  @Composable fun bar()=SectionBar(listOf("A","B","C","D","E"),chosen,rail,lang!=0,{chosen=it}){i,c->Text(i.toString(),color=c)}
-                                  Row {
-                                      if(rail)bar()
-                                      Column(Modifier.weight(1f)){
-                                          Column(Modifier.weight(1f).verticalScroll(rememberScrollState())){
-                                              RecordDistribution(listOf("D","P","C","X"),captions[lang],listOf(1,2,3,0),
-                                                  listOf(Color.Red,Color.Blue,Color.Green,Color.Gray),filter,{filter=it},
-                                                  NumberFormat.getIntegerInstance(if(rtl) Locale.forLanguageTag("ar") else Locale.ENGLISH),lang==2){
-                                                  Text("6")
-                                              }
-                                          }
-                                          if(!rail)bar()
-                                      }
-                                  }
+                      val arabic=month.monthValue==1
+                      val locale=if(arabic) Locale.forLanguageTag("ar") else Locale.FRANCE
+                      CompositionLocalProvider(LocalLayoutDirection provides if(arabic)LayoutDirection.Rtl else LayoutDirection.Ltr,
+                          LocalDensity provides Density(LocalDensity.current.density,if(arabic)2f else 1f)){
+                          MaterialTheme{
+                              Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())){
+                                  VisitCalendar(days,month,false,arabic,locale)
                               }
                           }
                       }
                   }
-                  for(i in 0..2){
-                      ui.runOnIdle{lang=i;rail=i==1}
-                      ui.waitForIdle()
-                      ui.onNodeWithTag("assigned-filter-X").assertDoesNotExist()
-                      ui.onNodeWithTag("assigned-filter-P").assertIsDisplayed().assertTextContains(captions[i][1]).assertHeightIsAtLeast(48.dp).performClick().assertIsOn()
-                      ui.runOnIdle{check(filter=="P")}
-                      ui.onNodeWithTag("assigned-filter-P").performClick().assertIsOff()
-                      ui.onNodeWithTag("collect-tab-2").assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp).performClick().assertIsSelected()
-                      ui.onNodeWithTag("collect-tab-0").performClick().assertIsSelected()
-                      ui.runOnIdle{
-                          check(chosen==0 && filter==null)
-                          val v=ui.activity.window.decorView
-                          val bitmap=Bitmap.createBitmap(v.width,v.height,Bitmap.Config.ARGB_8888)
-                          v.draw(Canvas(bitmap))
-                          val p=IntArray(v.width*v.height)
-                          bitmap.getPixels(p,0,v.width,0,0,v.width,v.height)
-                          check(p.toSet().size>25)
-                          println("VIEW sdk="+android.os.Build.VERSION.SDK_INT+" variant="+i+" pixels="+p.contentHashCode())
-                          bitmap.recycle()
-                      }
+                  for(i in 0..1){
+                      ui.onNodeWithTag("calendar-day-3").assertDoesNotExist()
+                      ui.onNodeWithTag("activity-selection").assertTextContains("0 FCFA",substring=true)
+                      ui.onNodeWithTag("calendar-day-1").performScrollTo().performClick().assertIsSelected()
+                      ui.onNodeWithTag("activity-selection").performScrollTo().assertIsDisplayed().assertTextContains("500 FCFA",substring=true)
+                      println("VISITS sdk="+android.os.Build.VERSION.SDK_INT+" variant="+i+" selected=1 zero=shown missing=notSelectable")
+                      if(i==0)ui.runOnIdle{month=java.time.YearMonth.of(2027,1)}
                   }
               }
           }
           EOF
-          sha256sum src/main/java/{RecordDistribution,SectionBar}.kt
+          sha256sum src/main/java/VisitCalendar.kt
           printf '%s\n' android.useAndroidX=true 'org.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8' >gradle.properties
           ./gradle-9.9.4/bin/gradle --no-daemon --max-workers=2 --console=plain assembleRelease test > log 2>&1 || { tail -120 log; exit 1; }
-          grep -E 'VIEW sdk|PASSED|FAILED|BUILD SUCCESS|NO-SOURCE' log
-          test "$(grep -c 'VIEW sdk=' log)" = 6
+          grep -E 'VISITS sdk|PASSED|FAILED|BUILD SUCCESS|NO-SOURCE' log
+          test "$(grep -c 'VISITS sdk=' log)" = 4
           grep -E '(navigation3-|animation-|material3:material3:|BUILD SUCCESSFUL|kotlin-stdlib:)' log | sort -u | head -35 || true
           sha256sum build/outputs/aar/*aar
