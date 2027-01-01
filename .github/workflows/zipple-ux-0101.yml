@@ -1,4 +1,4 @@
-name: ZippLe UI • Vérifier les originaux culinaires CC0 du catalogue public
+name: ZippLe UI • Dimensions et empreintes du pack culinaire sans données EXIF
 on:
   push:
     branches: ['qa/zipple-ux-0101']
@@ -14,40 +14,137 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          cd "$work"
+          (convert -version || magick -version) |head -1
+          cat > prepare.py <<'PY'
+          """Compile a locked set of Commons photos into the Android asset directory.
+          This is an offline app resource. No address, credential or downloader is added to Android.
+          """
+          import hashlib
+          import json
+          import os
+          import re
+          import shutil
+          import subprocess
+          import sys
+          import time
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+          from pathlib import Path
+          
+          
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+          
+          
+          def original(filename):
+              if "/" in filename or "\\" in filename or not filename.lower().endswith((".jpg", ".jpeg", ".png")):
+                  raise ValueError("File type")
+              title = filename.replace(" ", "_")
+              # Commons uses the first two hex characters of the file name's MD5 in its storage path.
+              prefix = hashlib.md5(title.encode(), usedforsecurity=False).hexdigest()
+              url = ("https://upload.wikimedia.org/wikipedia/commons/" + prefix[0] + "/" +
+                     prefix[:2] + "/" + urllib.parse.quote(title, safe="(),'-._~"))
+              request = urllib.request.Request(url, headers={
+                  "User-Agent": "ZippLe-public-asset-check/1.0 (https://github.com/kenzimayaka-glitch/NAXA-QA-PRIVATE)"})
+              with urllib.request.build_opener(NoRedirect).open(request, timeout=35) as response:
+                  if response.geturl() != url:
+                      raise ValueError("Origin")
+                  data = response.read(24 * 1024 * 1024 + 1)
+              if len(data) > 24 * 1024 * 1024:
+                  raise ValueError("Source size")
+              return data
+          
+          
+          def digest(data):
+              return hashlib.sha256(data).hexdigest()
+          
+          
+          def pack(data):
+              kind = "jpeg" if data.startswith(b"\xff\xd8") else "png" if data.startswith(b"\x89PNG\r\n\x1a\n") else None
+              if not kind:
+                  raise ValueError("Content type")
+              # Limit decoding and discard camera metadata. No crop or upscaling.
+              tool = shutil.which("magick") or shutil.which("convert")
+              if not tool:
+                  raise RuntimeError("ImageMagick required")
+              def convert(input_data, src, args):
+                  return subprocess.run([tool, "-limit", "thread", "1", "-limit", "memory", "512MiB",
+                                         "-limit", "map", "768MiB", "-limit", "disk", "0", src + ":-"] + args,
+                                        input=input_data, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                        timeout=45, check=True).stdout
+              def measure(raw, fmt):
+                  w, h = map(int, convert(raw, fmt, ["-format", "%w %h", "info:"]).split())
+                  if w*h > 64000000:
+                      raise ValueError("Dimensions")
+                  return w,h
+              w,h = measure(data, kind)
+              if max(w,h)<1280 or min(w,h)<720:
+                  return None
+              out = convert(data, kind, ["-auto-orient", "-resize", "1920x1920>", "-colorspace", "sRGB",
+                                         "-strip", "-quality", "83", "-define", "webp:method=5", "webp:-"])
+              ow,oh = measure(out, "webp")
+              if not (1280<=max(ow,oh)<=1920 and min(ow,oh)>=720 and len(out)<=1600000):
+                  return None
+              if any(tag in out for tag in (b'EXIF', b'XMP ', b'ICCP')):
+                  raise ValueError("Embedded metadata")
+              return out, [w,h,len(data),digest(data),ow,oh,len(out),digest(out)]
+          
+          
+          def run(index,lock,directory):
+              rows={row["id"]:row for row in json.loads(index.read_text(encoding="utf-8"))["references"]}
+              expected=json.loads(lock.read_text(encoding="utf-8"))
+              if not expected:
+                  raise ValueError("Missing locks")
+              directory.mkdir(parents=True, exist_ok=False)
+              records={}
+              local=os.environ.get("ZIPPLE_MENU_HD")
+              for key, spec in sorted(expected.items()):
+                  row=rows[key]
+                  if not re.fullmatch(r"[a-z0-9-]+",key) or row["sha256"]!=spec[0] or row["license"]!=spec[1]:
+                      raise ValueError("Source no longer matches " + key)
+                  if not row["source"].startswith("https://commons.wikimedia.org/wiki/File:") or not row["license_url"].startswith("https://creativecommons.org/"):
+                      raise ValueError("Attribution " + key)
+                  name=key+"-"+spec[-1][:16]+".webp"
+                  if local:
+                      out=(Path(local)/name).read_bytes()
+                  else:
+                      buf=original(row["file"])
+                      if digest(buf)!=spec[5]:
+                          raise ValueError("Original differs " + key)
+                      out, actual=pack(buf)
+                      if actual!=spec[2:]:
+                          raise ValueError("Representation differs " + key)
+                      time.sleep(1.2)
+                  if len(out)!=spec[-2] or digest(out)!=spec[-1]:
+                      raise ValueError("Asset differs " + key)
+                  (directory/name).write_bytes(out)
+                  records[row["sha256"]]={"file":name,"width":spec[6],"height":spec[7],"sha256":spec[-1]}
+              (directory/"images.json").write_text(json.dumps(records,sort_keys=True),encoding="utf-8")
+              print("Verified HD",len(records))
+          
+          
+          if __name__=="__main__":
+              run(*(Path(p) for p in sys.argv[1:]))
+          PY
           python3 - <<'PY'
-          import urllib.request as u, urllib.parse as p, urllib.error as e, hashlib, time, json, io, struct
-          class SameSite(u.HTTPRedirectHandler):
-           def redirect_request(self,*args,**kwargs): return None
-          op=u.build_opener(SameSite)
-          def size(data):
-           with io.BytesIO(data) as f:
-            assert f.read(2)==b'\xff\xd8'
-            while f.read(1)==b'\xff':
-             tag=f.read(1)
-             while tag==b'\xff':tag=f.read(1)
-             n=struct.unpack('>H',f.read(2))[0]
-             if tag in (b'\xc0',b'\xc1',b'\xc2'):
-              h,w=struct.unpack('>HH',f.read(5)[1:])
-              return w,h
-             if n<2:raise ValueError()
-             f.seek(n-2,1)
-            raise ValueError()
-          names=[["ndole","Plat de ndolè au poulet dans un restaurant camerounais.jpg"],["achu","Achu meal.jpg"],["plantain-fried","Fried plantain.jpg"],["red-wine","Bottle and glass of red wine.jpg"],["champagne-glass","Champagne glasses.JPG"],["chicken-skewers","Brochettes de poulet mariné en fin de cuisson au barbecue (avril 2020).jpg"],["grilled-shrimp","Crevettes grillées - Le Harenguier (Beynost).jpg"],["potatoes","Pommes de terre sarladaises 02.jpg"],["croissant","Croissants au beurre (18953292873).jpg"],["mocktail","Mocktail Margarita - Food for Friends 2026-03-09.jpg"],["smoothie","Kiwi Smoothie.jpg"],["p1-22-1","Phoenix chicken spaghetti dish Old Spaghetti Factory restaurant.JPG"],["p1-29-2","Tea cup (Unsplash).jpg"],["p2-soda-2","Drink-341489.jpg"]]
+          from prepare import *
+          names=[["ndole","Plat de ndolè au poulet dans un restaurant camerounais.jpg"],["poulet-dg","Poulet DG.JPG"],["eru","Water fufu and Eru.jpg"],["fish","Poisson plantain miondo.JPG"],["mbongo","Mbongo tchobi et banae plantin malxé.jpg"],["kati","Kati kati.jpg"],["achu","Achu meal.jpg"],["koki","Koki.jpeg"],["kondre","PLAT DE KONDRE.png"],["sanga","Sanga, Plat camerounais.jpg"],["plantain-fried","Fried plantain.jpg"],["bissap","Sobolo.jpg"],["soya","Flame-kissed soya skewers, golden dodo.jpg"],["chicken","Poulet braisé, frites et bières..JPG"],["ginger","Ginger Juice.jpg"],["whisky-glass","Whiskey in a Glencairn.jpg"],["red-wine","Bottle and glass of red wine.jpg"],["champagne-glass","Champagne glasses.JPG"],["ndole-royal","Ndole royal.jpg"],["okok","Okok and kassava.jpg"],["ekwang","Ekwang.jpg"],["ndomba","Ndomba de poulet.jpg"],["miondo","Miondo.jpg"],["rice-white","White Rice.jpg"],["fries","French Fries.jpg"],["pizza","Pizza food.jpg"],["grilled-pork","Grilled Pork.jpg"],["pineapple-juice","Refreshing, golden pineapple juice.jpg"],["tamarind-juice","Jus de tamarin.jpg"],["okra-sauce","Sauce gombo togo.jpg"],["pistachio-sauce","Sauce pistache au poulet.jpg"],["beans","Cooked sorana beans with olive oil and pepper 1.jpg"],["grilled-bass","Plat de piron au bar braisé @.jpg"],["tilapia","Grilled Tilapia - Winneba.jpg"],["chicken-skewers","Brochettes de poulet mariné en fin de cuisson au barbecue (avril 2020).jpg"],["pork-ribs","Balinese Roasted Pork Ribs - Iga Babi Panggang Bali.JPG"],["chops","Côtelettes de mouton accompagnement légumes.jpg"],["grilled-shrimp","Crevettes grillées - Le Harenguier (Beynost).jpg"],["boiled-plantains","Plantain demi-mûr bouilli.jpg"],["fried-rice","Riz sauté à la tchadienne.jpg"],["fufu","Fufu 1.jpg"],["corn-couscous","Plat de couscous de maïs accompagné de légumes.jpg"],["potatoes","Pommes de terre sarladaises 02.jpg"],["sandwich","Sandwich on a cutting board.jpg"],["omelette","Omelette 1.jpg"],["roast-chicken","Poulet rôti aux pommes de terre.jpg"],["steak","Steak and onions.jpg"],["mixed-salad","Mixed-Salad-German-Cuisine.JPG"],["soup","Asparagus soup (spargelsuppe).jpg"],["fried-fish","Fried Fish 2.jpg"],["crepes","Crepes dsc07085.jpg"],["beignets","Beignets at Pastis (15057250578).jpg"],["croissant","Croissants au beurre (18953292873).jpg"],["fruit-salad","Dessert salade de fruits.jpg"],["mango-juice","Jus de mangue naturel (Tchad).jpg"],["passion-juice","Passion Fruit juice.jpg"],["watermelon-juice","Watermelon juice in glass.jpg"],["soursop-juice","Jus de corossol dans un hôtel au Bénin.jpg"],["orange-juice","Jus d'orange naturel.jpg"],["coffee","A small cup of coffee.JPG"],["mocktail","Mocktail Margarita - Food for Friends 2026-03-09.jpg"],["smoothie","Kiwi Smoothie.jpg"],["cocktail","IBA Cocktail Angel Face (28068833805).jpg"],["p1-14-1","Bâton de manioc.jpg"],["p1-22-1","Phoenix chicken spaghetti dish Old Spaghetti Factory restaurant.JPG"],["p1-42-2","Glass of rosé wine Margate Kent England.jpg"],["p1-03-2","Fufu accompagné d'une sauce arachide au poulet.JPG"],["p1-15-2","Water fufu and eru 03.jpg"],["p1-43-2","Cognac glass.jpg"],["p1-47-1","Peppermint liqueur in a glass.jpg"],["p1-17-1","Bouillie d'igname.JPG"],["p1-21-1","Hamburger with beef bacon.jpg"],["p1-25-1","Glass of cold mineral water.jpg"],["p1-29-2","Tea cup (Unsplash).jpg"],["p1-41-1","Carafe et verres de vin blanc.jpg"],["p1-16-1","Cooked cocoyam.jpg"],["p1-24-1","Crème glacée framboise & crème chantilly.jpg"],["p1-44-1","Rhum.JPG"],["p2-bobolo-1","Bobolo dans un restaurant africain à Lyon (2019).jpg"],["p2-plantain-2","Fried ripe plantain.jpg"],["p2-sausage-1","Sausages on a Grill.jpg"],["p2-fish-1","Fish Sarciado.jpg"],["p2-soda-2","Drink-341489.jpg"]]
           for key,filename in names:
-           name=filename.replace(' ','_')
-           h=hashlib.md5(name.encode(),usedforsecurity=False).hexdigest()
-           path='https://upload.wikimedia.org/wikipedia/commons/'+h[0]+'/'+h[:2]+'/'+p.quote(name,safe="(),'-._~")
-           try:
-            req=u.Request(path, headers={'User-Agent':'ZippLe-public-asset-check/1.0 (https://github.com/kenzimayaka-glitch/NAXA-QA-PRIVATE)'})
-            with op.open(req,timeout=35) as stream:
-             assert stream.geturl()==path
-             b=stream.read(24*1024*1024+1)
-            assert len(b)<=24*1024*1024 and b.rstrip().endswith(b'\xff\xd9')
-            w,h=size(b)
-            print("SOURCE",key,w,h,len(b),hashlib.sha256(b).hexdigest())
-           except e.HTTPError as exc:
-            print("HTTP",key,exc.code)
-            if exc.code in [401,403,429,451]:raise SystemExit(1)
-           except Exception as exc:print("FAIL",key,type(exc).__name__)
-           time.sleep(1.1)
+              try:
+                  b=original(filename)
+                  value=pack(b)
+                  if value:
+                      out, proof=value
+                      print("PHOTO",key,*proof,flush=True)
+                  else:print("SMALL",key,flush=True)
+              except urllib.error.HTTPError as exc:
+                  print("HTTP",key,exc.code,flush=True)
+                  if exc.code in [401,403,429,451]:raise SystemExit(1)
+              except Exception as exc:print("REJECT",key,type(exc).__name__,flush=True)
+              time.sleep(1.2)
           PY
