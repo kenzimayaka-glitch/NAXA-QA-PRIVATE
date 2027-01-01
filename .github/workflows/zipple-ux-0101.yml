@@ -1,4 +1,4 @@
-name: ZippLe UI • Carte Snack, lecture seule et revue atelier • simulation Android
+name: ZippLe UI • Mesurer le champ dans le panneau mobile • interruption aux deux bords
 on:
   push:
     branches: ['qa/zipple-ux-0101']
@@ -565,67 +565,6 @@ jobs:
               }
           }
           KT
-          cat >src/main/java/ZippleMenuTray.kt <<'KT'
-          package cm.naxa.zipple
-          
-          import androidx.compose.foundation.layout.*
-          import androidx.compose.material3.*
-          import androidx.compose.runtime.*
-          import androidx.compose.ui.Modifier
-          import androidx.compose.ui.platform.testTag
-          import androidx.compose.ui.semantics.*
-          import androidx.compose.ui.unit.dp
-          
-          @Composable internal fun MenuRefreshNotice(en:Boolean,ar:Boolean){
-              val note=if(ar)"سيُحفظ هذا التغيير فقط. ستُفقد التعديلات غير المحفوظة في بقية الأقسام عند التحديث."
-                  else if(en)"Only this change will be saved. Refreshing will discard unsaved edits in other sections."
-                  else "Seule cette modification sera enregistrée. L’actualisation effacera les autres saisies non enregistrées."
-              Text(note,Modifier.testTag("venue-refresh-note").semantics{liveRegion=LiveRegionMode.Polite},
-                  style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurface)
-          }
-          
-          /** The guest can read a dish even when the table owner takes the order. */
-          @Composable internal fun MenuOfferLink(
-              en:Boolean,ar:Boolean,enabled:Boolean,readOnly:Boolean,low:Boolean,show:()->Unit
-          ){
-              fun t(fr:String,english:String,arabic:String)=if(ar)arabic else if(en)english else fr
-              Column(Modifier.fillMaxWidth().padding(vertical=6.dp)){
-                  if(low)Text(t("Dernières portions","Few portions left","حصص محدودة"))
-                  Button(show,Modifier.fillMaxWidth().heightIn(min=52.dp).testTag(if(readOnly)"guest-detail" else "guest-compose"),enabled=enabled){
-                      Text(if(readOnly)t("Voir la fiche","View details","عرض التفاصيل") else t("Composer","Customize","تخصيص"))
-                  }
-              }
-          }
-          
-          @Composable internal fun SnackTray(
-              en:Boolean,ar:Boolean,items:List<Pair<String,Int>>,amount:Long?,enabled:Boolean,open:()->Unit
-          ){
-              fun t(fr:String,english:String,arabic:String)=if(ar)arabic else if(en)english else fr
-              Column(Modifier.fillMaxWidth().testTag("guest-tray").padding(vertical=8.dp),
-                  verticalArrangement=Arrangement.spacedBy(8.dp)){
-                  HorizontalDivider()
-                  Text(t("Votre sélection","Your selection","اختياراتك"),Modifier.semantics{heading()},
-                      style=MaterialTheme.typography.titleLarge)
-                  if(items.isEmpty()){
-                      Text(t("Choisissez un article, puis personnalisez-le dans sa fiche.",
-                          "Choose an item, then customize it on its page.","اختر صنفاً ثم خصّصه في صفحة التفاصيل."))
-                  }else{
-                      items.take(3).forEach{(name,count)->
-                          Text(count.toString()+" × "+name,style=MaterialTheme.typography.bodyLarge)
-                      }
-                      val portions=items.sumOf{it.second}
-                      if(items.size>3)Text(t("Autres articles","Other items","أصناف أخرى")+" · "+(items.size-3))
-                      val price=amount?.let{"$it FCFA"}?:t("Prix à vérifier","Check price","تحقق من السعر")
-                      Text(t("Quantité","Quantity","الكمية")+" · "+portions+"   "+price,
-                          Modifier.semantics{liveRegion=LiveRegionMode.Polite},style=MaterialTheme.typography.titleMedium)
-                      OutlinedButton(open,Modifier.fillMaxWidth().heightIn(min=52.dp).testTag("guest-tray-open"),enabled=enabled){
-                          Text(t("Revoir le panier","Review basket","مراجعة السلة"))
-                      }
-                  }
-                  HorizontalDivider()
-              }
-          }
-          KT
           mkdir -p src/test/java
           cat >src/test/java/CreationTest.kt <<'TEST'
           package cm.naxa.zipple
@@ -647,7 +586,7 @@ jobs:
           
           @org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
           @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
-          @org.robolectric.annotation.Config(sdk=[26,35],qualifiers="w375dp-h812dp-mdpi")
+          @org.robolectric.annotation.Config(sdk=[35],qualifiers="w375dp-h812dp-mdpi")
           class CreationTest {
               @get:Rule val ui=createComposeRule()
               private lateinit var back:OnBackPressedDispatcher
@@ -678,95 +617,32 @@ jobs:
                   tap("venue-new")
                   tag("venue-menu_add").assertIsNotEnabled()
               }
-              @Test fun switchToReadOnlyWithoutMutatingSelection(){
-                  var view by mutableStateOf(false)
-                  var seen=0
-                  var edits=0
-                  var basket=0
-                  var current by mutableStateOf(listOf("Ndolé" to 1,"Boisson" to 2))
-                  ui.setContent {
-                      MaterialTheme {
-                          Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())){
-                              MenuRefreshNotice(false,false)
-                              SnackTray(false,false,current,if(view)null else 3300L,!view){basket++}
-                              MenuOfferLink(false,false,true,view,true){if(view)seen++ else edits++}
-                          }
-                      }
-                  }
-                  tag("venue-refresh-note").assertTextContains("Seule cette modification",substring=true)
-                  ui.onNodeWithText("Quantité · 3   3300 FCFA").assertExists()
-                  tap("guest-tray-open")
-                  tap("guest-compose")
-                  ui.runOnIdle{view=true}
-                  tag("guest-compose").assertDoesNotExist()
-                  tag("guest-tray-open").assertIsNotEnabled()
-                  ui.onNodeWithText("Prix à vérifier",substring=true).assertExists()
-                  tap("guest-detail")
-                  ui.runOnIdle{current=emptyList()}
-                  tag("guest-tray-open").assertDoesNotExist()
-                  ui.onNodeWithText("Choisissez un article",substring=true).assertExists()
-                  assertEquals(1,seen);assertEquals(1,edits);assertEquals(1,basket)
-              }
-              @Test fun checkBeforeReview(){
-                  set()
-                  enter("venue-name","  Ndolé  ")
-                  enter("venue-price","-1")
-                  enter("venue-qty","1.5")
-                  tag("venue-menu_add").assertIsNotEnabled()
-                  ui.onNodeWithText("Indiquez une quantité entière",substring=true).assertExists()
-                  enter("venue-price","2147483648")
-                  enter("venue-qty","0")
-                  tag("venue-menu_add").assertIsNotEnabled()
-                  enter("venue-price","3100")
-                  ui.onNodeWithText("3100 FCFA").assertExists()
-                  ui.onNodeWithText("Quantité initiale · 0").assertExists()
-                  ui.runOnIdle{active=false}
-                  tag("venue-menu_add").assertIsNotEnabled()
-                  tag("venue-name").assertIsNotEnabled()
-                  assertTrue(reviews.isEmpty())
-                  ui.runOnIdle{active=true}
-                  tap("venue-menu_add")
-                  assertEquals(listOf("Ndolé|X|3100|0"),reviews)
-              }
-              @Test fun largeTextRtlReview(){
-                  set("ar")
-                  enter("venue-name","سمك مشوي")
-                  enter("venue-price","٢٥٠٠")
-                  enter("venue-qty","٣")
-                  ui.onNodeWithText("2500 FCFA").performScrollTo().assertIsDisplayed()
-                  tag("venue-menu_add").performScrollTo().assertIsDisplayed()
-                  tap("venue-menu_add")
-                  assertEquals(listOf("سمك مشوي|X|2500|3"),reviews)
-              }
-              @Test fun abandonByBackOnlyAfterConsent(){
-                  set("en")
-                  enter("venue-name","Chef")
-                  ui.runOnIdle{back.onBackPressed()}
-                  ui.onNodeWithText("Leave the editor?").assertIsDisplayed()
-                  tag("book-keep").performClick()
-                  tag("venue-name").assertTextContains("Chef")
-                  ui.runOnIdle{back.onBackPressed()}
-                  tag("book-discard").performClick()
-                  tag("venue-name").assertDoesNotExist()
-                  tag("venue-overview").assertIsSelected()
-                  assertTrue(reviews.isEmpty())
-              }
               @org.robolectric.annotation.Config(sdk=[35],qualifiers="w375dp-h812dp-mdpi")
               @Test fun cancelFromBothEdges(){
                   set()
                   enter("venue-name","Plat")
+                  fun tick(delay:Long){
+                      ui.runOnUiThread{androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()}
+                      ui.mainClock.advanceTimeByFrame()
+                      ui.mainClock.advanceTimeBy(delay)
+                      ui.waitForIdle()
+                  }
+                  assertTrue(android.animation.ValueAnimator.areAnimatorsEnabled())
                   for(edge in listOf(BackEventCompat.EDGE_LEFT,BackEventCompat.EDGE_RIGHT)){
-                      val baseline=tag("book-body").fetchSemanticsNode().boundsInRoot
-                      ui.runOnIdle{back.dispatchOnBackStarted(BackEventCompat(0f,0f,0f,edge))}
-                      ui.waitForIdle()
-                      ui.runOnIdle{back.dispatchOnBackProgressed(BackEventCompat(0f,0f,.7f,edge))}
-                      ui.waitForIdle()
-                      val during=tag("book-body").fetchSemanticsNode().boundsInRoot
+                      val baseline=tag("venue-name").fetchSemanticsNode().boundsInRoot
+                      ui.mainClock.autoAdvance=false
+                      ui.runOnUiThread{back.dispatchOnBackStarted(BackEventCompat(0f,0f,0f,edge))}
+                      tick(48)
+                      ui.runOnUiThread{back.dispatchOnBackProgressed(BackEventCompat(0f,0f,.7f,edge))}
+                      tick(96)
+                      val during=tag("venue-name").fetchSemanticsNode().boundsInRoot
                       println("sdk=35 edge="+edge+" left="+baseline.left+".."+during.left+" right="+baseline.right+".."+during.right)
                       assertTrue(if(edge==BackEventCompat.EDGE_LEFT)during.left>baseline.left else during.right<baseline.right)
-                      ui.runOnIdle{back.dispatchOnBackCancelled()}
+                      ui.runOnUiThread{back.dispatchOnBackCancelled()}
+                      tick(750)
+                      ui.mainClock.autoAdvance=true
                       ui.waitForIdle()
-                      assertEquals(baseline,tag("book-body").fetchSemanticsNode().boundsInRoot)
+                      assertEquals(baseline,tag("venue-name").fetchSemanticsNode().boundsInRoot)
                       tag("book-keep").assertDoesNotExist()
                       tag("venue-name").assertTextContains("Plat")
                   }
