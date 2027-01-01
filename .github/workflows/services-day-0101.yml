@@ -1,0 +1,248 @@
+name: Services day • presentation only
+on:
+  push:
+    branches: ['ci/services-atelier-20270101']
+    paths: ['.github/workflows/services-day-0101.yml']
+permissions: {}
+jobs:
+  day:
+    if: github.repository == 'kenzimayaka-glitch/NAXA-QA-PRIVATE' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Native layouts on API 26+ • no application or key
+        run: |
+          set -euo pipefail
+          cd "$(mktemp -d)"
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          sdkmanager 'platforms;android-37.2' 'build-tools;37.0.0' >/dev/null
+          dist=https://services.gradle.org/distributions/gradle-9.9.4-bin.zip
+          curl -fsSL "$dist" -o gradle.zip
+          printf '%s  gradle.zip\n' "$(curl -fsSL "$dist.sha256")" | sha256sum -c -
+          unzip -q gradle.zip
+          mkdir -p src/main/java/studio/day
+          echo '<manifest />' > src/main/AndroidManifest.xml
+          echo 'android.useAndroidX=true' > gradle.properties
+          echo 'org.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8' >>gradle.properties
+          cat >settings.gradle.kts <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name="Day"
+          EOF
+          cat >build.gradle.kts <<'EOF'
+          plugins {
+           id("com.android.library") version "9.7.0-alpha03"
+           id("org.jetbrains.kotlin.android") version "2.5.20-Beta1" apply false
+           id("org.jetbrains.kotlin.plugin.compose") version "2.5.20-Beta1"
+          }
+          android {
+           namespace="studio.day"
+           compileSdk { version=release(37) { minorApiLevel=2 } }
+           defaultConfig { minSdk=26 }
+           buildFeatures { compose=true }
+          }
+          dependencies {
+           implementation(platform("androidx.compose:compose-bom-alpha:2026.12.01"))
+           implementation("androidx.compose.material3:material3:1.6.0-alpha03")
+           implementation("androidx.activity:activity-compose:1.14.0-alpha03")
+           implementation("androidx.navigation3:navigation3-runtime:1.3.0-alpha07")
+           implementation("androidx.navigation3:navigation3-ui:1.3.0-alpha07")
+           implementation("androidx.compose.material3.adaptive:adaptive:1.4.0-alpha03")
+           implementation("androidx.lifecycle:lifecycle-runtime-compose:2.12.0-rc01")
+           implementation("androidx.savedstate:savedstate:1.6.0-rc01")
+           implementation("androidx.navigationevent:navigationevent-compose:1.2.0")
+           listOf("animation:animation","animation:animation-core","animation:animation-graphics","ui:ui","ui:ui-text","ui:ui-graphics","foundation:foundation","foundation:foundation-layout","runtime:runtime","runtime:runtime-saveable").forEach{
+              implementation("androidx.compose:$it:1.14.0-alpha03")
+           }
+          }
+          tasks.register("versionsDay") {
+           val result=configurations.getByName("releaseRuntimeClasspath").incoming.resolutionResult.rootComponent
+           doLast {
+            fun dump(c:org.gradle.api.artifacts.result.ResolvedComponentResult, seen:MutableSet<String>) {
+             if(!seen.add(c.id.displayName)) return
+             println("LOCK "+c.id.displayName)
+             c.dependencies.filterIsInstance<org.gradle.api.artifacts.result.ResolvedDependencyResult>().forEach { dump(it.selected,seen) }
+            }
+            dump(result.get(),mutableSetOf())
+           }
+          }
+          EOF
+          cat >src/main/java/studio/day/Day.kt <<'EOF'
+          package studio.day
+          
+          import android.animation.ValueAnimator
+          import android.view.accessibility.AccessibilityManager
+          import androidx.compose.animation.*
+          import androidx.compose.animation.core.*
+          import androidx.compose.foundation.*
+          import androidx.compose.foundation.interaction.MutableInteractionSource
+          import androidx.compose.foundation.interaction.collectIsPressedAsState
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.foundation.selection.selectable
+          import androidx.compose.foundation.selection.selectableGroup
+          import androidx.compose.material3.*
+          import androidx.compose.runtime.*
+          import androidx.compose.ui.*
+          import androidx.compose.ui.draw.clipToBounds
+          import androidx.compose.ui.geometry.Offset
+          import androidx.compose.ui.graphics.*
+          import androidx.compose.ui.platform.*
+          import androidx.compose.ui.semantics.*
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.unit.*
+          import androidx.navigation3.runtime.NavEntry
+          import androidx.navigation3.ui.NavDisplay
+          
+          @Composable
+          private fun still(): Boolean =
+              !ValueAnimator.areAnimatorsEnabled() ||
+                  LocalContext.current.getSystemService(AccessibilityManager::class.java)?.isTouchExplorationEnabled == true
+          
+          @Composable
+          internal fun DayOpening(
+              title: String, line: String?, action: String, onOpen: () -> Unit,
+              modifier: Modifier = Modifier, mark: @Composable () -> Unit = {},
+              picture: @Composable BoxScope.() -> Unit
+          ) {
+              val dark = MaterialTheme.colorScheme.background.luminance() < .5f
+              val paper = if(dark) Color(0xff101211) else Color.White
+              val ink = if(dark) Color.White else Color.Black
+              val accent = if(dark) Color(0xff8ceac9) else Color(0xff005640)
+              val motion = !still()
+              val press = remember { MutableInteractionSource() }
+              val down by press.collectIsPressedAsState()
+              val zoom by animateFloatAsState(if(down && motion) 1.035f else 1f,
+                  if(motion) spring(dampingRatio=.92f,stiffness=580f) else snap(),label="lens")
+              Box(modifier.fillMaxWidth().clipToBounds().clickable(
+                  interactionSource=press, indication=LocalIndication.current, role=Role.Button,
+                  onClickLabel=action, onClick=onOpen
+              )) {
+                  Box(Modifier.matchParentSize().graphicsLayer { scaleX=zoom; scaleY=zoom },content=picture)
+                  Column(Modifier.fillMaxWidth()) {
+                      Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(
+                          listOf(paper,paper.copy(alpha=.89f),paper.copy(alpha=.82f))))
+                          .padding(start=20.dp,end=20.dp,top=12.dp,bottom=12.dp)) {
+                          CompositionLocalProvider(LocalContentColor provides ink) {
+                              mark()
+                              Text(title,Modifier.semantics { heading() },style=MaterialTheme.typography.headlineMedium,
+                                  fontWeight=FontWeight.ExtraBold,color=ink)
+                              if(!line.isNullOrBlank()) Text(line,style=MaterialTheme.typography.bodyLarge,color=ink)
+                          }
+                      }
+                      Spacer(Modifier.fillMaxWidth().height(96.dp).background(Brush.verticalGradient(
+                          listOf(paper.copy(alpha=.82f), Color.Transparent))))
+                      Row(Modifier.padding(start=20.dp,end=20.dp,bottom=16.dp).background(paper)
+                          .heightIn(min=52.dp).padding(horizontal=16.dp,vertical=10.dp),
+                          verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                          Text(action,Modifier.weight(1f,fill=false),style=MaterialTheme.typography.titleMedium,color=ink)
+                          DirectionMark(accent)
+                      }
+                  }
+              }
+          }
+          
+          @Composable
+          private fun DirectionMark(color: Color) {
+              Canvas(Modifier.size(22.dp)) {
+                  val d=if(layoutDirection==LayoutDirection.Ltr) 1 else -1
+                  val end=center + Offset(d*size.width*.4f,0f)
+                  val width=2.dp.toPx()
+                  drawLine(color,center-Offset(d*size.width*.4f,0f),end,width,StrokeCap.Round)
+                  for(sign in listOf(-1,1)) drawLine(color,end,
+                      end+Offset(-d*size.width*.29f,sign*size.height*.29f),width,StrokeCap.Round)
+              }
+          }
+          
+          @Composable
+          internal fun TaskLine(title: String, detail: String, modifier: Modifier=Modifier, onOpen: ()->Unit) {
+              val ink=MaterialTheme.colorScheme.onBackground
+              val interactions=remember { MutableInteractionSource() }
+              val pressed by interactions.collectIsPressedAsState()
+              val instant=still()
+              val inset by animateDpAsState(if(pressed && !instant) 8.dp else 0.dp,
+                  if(instant) snap() else tween(140),label="row")
+              Row(modifier.fillMaxWidth().heightIn(min=56.dp).clickable(interactions,
+                  LocalIndication.current,role=Role.Button,onClick=onOpen)
+                  .padding(top=16.dp,bottom=16.dp,start=inset,end=8.dp),
+                  verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                  Column(Modifier.weight(1f)) {
+                      Text(title,style=MaterialTheme.typography.titleMedium,color=ink)
+                      if(detail.isNotBlank()) Text(detail,style=MaterialTheme.typography.bodyMedium,color=ink)
+                  }
+                  DirectionMark(MaterialTheme.colorScheme.secondary)
+              }
+              HorizontalDivider()
+          }
+          
+          @Composable
+          internal fun DayIndex(labels: List<String>, active: Int, tags: List<String>,
+                               onSelect: (Int)->Unit, icon: @Composable (Int,Boolean)->Unit) {
+              val large=LocalDensity.current.fontScale > 1.2f || LocalConfiguration.current.screenWidthDp < 360
+              val reduced=still()
+              val ink=MaterialTheme.colorScheme.onBackground
+              Column(Modifier.background(MaterialTheme.colorScheme.background).navigationBarsPadding()) {
+                  HorizontalDivider()
+                  if(large) Text(labels[active],Modifier.align(Alignment.CenterHorizontally)
+                      .clearAndSetSemantics {}.padding(horizontal=12.dp),color=ink,style=MaterialTheme.typography.labelLarge)
+                  Row(Modifier.fillMaxWidth().selectableGroup().height(IntrinsicSize.Min)) {
+                      labels.forEachIndexed { i,label ->
+                          val selected=i==active
+                          val fill by animateFloatAsState(if(selected)1f else 0f,if(reduced)snap() else tween(190),label="index")
+                          Column(Modifier.weight(1f).fillMaxHeight().testTag(tags[i])
+                              .selectable(selected,role=Role.Tab,onClick={onSelect(i)})
+                              .semantics { if(large) contentDescription=label }
+                              .padding(bottom=6.dp),horizontalAlignment=Alignment.CenterHorizontally) {
+                              Canvas(Modifier.fillMaxWidth().height(4.dp)) {
+                                  val w=size.width*.38f*fill
+                                  if(w>0) drawLine(ink,Offset(center.x-w,center.y),Offset(center.x+w,center.y),size.height)
+                              }
+                              Box(Modifier.size(48.dp).padding(2.dp).background(
+                                  if(i==2)MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+                                  MaterialTheme.shapes.medium),contentAlignment=Alignment.Center) {
+                                  Box(Modifier.graphicsLayer { scaleX=if(i==2)1.16f else .94f;scaleY=scaleX }) { icon(i,selected) }
+                              }
+                              if(!large) Text(label,style=MaterialTheme.typography.labelMedium,color=ink,
+                                  textAlign=androidx.compose.ui.text.style.TextAlign.Center,
+                                  fontWeight=if(selected) FontWeight.Black else FontWeight.Medium)
+                          }
+                      }
+                  }
+              }
+          }
+          
+          @Composable
+          internal fun <K:Any> DayPages(stack:List<K>,modifier:Modifier,back:()->Unit,body:@Composable(K)->Unit) {
+              val reduced=still()
+              val axis=if(LocalLayoutDirection.current==LayoutDirection.Rtl)-1 else 1
+              NavDisplay(backStack=stack,modifier=modifier,onBack=back,entryDecorators=emptyList(),
+                  transitionSpec={
+                      if(reduced) EnterTransition.None togetherWith ExitTransition.None
+                      else (slideInHorizontally(tween(245)){axis*it/9}+fadeIn(tween(170))) togetherWith fadeOut(tween(125))
+                  },popTransitionSpec={
+                      if(reduced) EnterTransition.None togetherWith ExitTransition.None
+                      else fadeIn(tween(170)) togetherWith (slideOutHorizontally(tween(215)){axis*it/8}+fadeOut(tween(150)))
+                  },predictivePopTransformSpec={ event ->
+                      MutableContentTransform {
+                          initialContentTransform { size ->
+                              val e=event()
+                              val p=if(reduced) 0f else e.progress.coerceIn(0f,1f)
+                              val sign=if(e.swipeEdge==1) -1 else 1
+                              offset=IntOffset((sign*size.width*.26f*p).toInt(),0)
+                              scale=1f-.04f*p
+                          }
+                          targetContentTransform { size ->
+                              val e=event()
+                              val remaining=if(reduced)0f else 1f-e.progress.coerceIn(0f,1f)
+                              val sign=if(e.swipeEdge==1) -1 else 1
+                              offset=IntOffset((-sign*size.width*.06f*remaining).toInt(),0)
+                          }
+                      }
+                  },entryProvider={ key -> NavEntry(key) { page ->
+                      Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) { body(page) }
+                  } })
+          }
+          EOF
+          sha256sum gradle.zip src/main/java/studio/day/Day.kt
+          ./gradle-9.9.4/bin/gradle --max-workers=2 --no-daemon --console=plain assembleRelease versionsDay
+          sha256sum build/outputs/aar/*.aar
