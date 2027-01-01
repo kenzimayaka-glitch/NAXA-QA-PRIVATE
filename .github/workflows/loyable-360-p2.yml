@@ -1,4 +1,4 @@
-name: Loyable Android 360 - Synthetic two page stack and in-memory Room on emulators
+name: Loyable Android 360 - Synthetic API 35 predictive preview cancellation
 on:
   push:
     branches: ['qa/loyable-360-p2-dffc0a0a']
@@ -8,9 +8,9 @@ jobs:
   check:
     if: github.repository == 'kenzimayaka-glitch/NAXA-QA-PRIVATE' && github.event.repository.private == false && github.run_attempt == 1 && github.ref == 'refs/heads/qa/loyable-360-p2-dffc0a0a'
     runs-on: ubuntu-24.04
-    timeout-minutes: 24
+    timeout-minutes: 14
     steps:
-      - name: Synthetic two page stack and in-memory Room on emulators
+      - name: Synthetic API 35 predictive preview cancellation
         shell: bash
         run: |
           set -euo pipefail
@@ -26,7 +26,7 @@ jobs:
           unzip -q g.zip
           mkdir -p srcbase testlib mobile/src/{main,nav3/java,nav3AndroidTest/java}
           printf '<manifest />' >srcbase/AndroidManifest.xml
-          printf '<manifest />' >mobile/src/main/AndroidManifest.xml
+          printf '<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application android:enableOnBackInvokedCallback="true" /></manifest>' >mobile/src/main/AndroidManifest.xml
           printf 'package sample\nobject Piece {const val number=9}\n' >srcbase/Piece.kt
           cat >settings.gradle.kts <<'EOF'
           pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
@@ -171,24 +171,28 @@ jobs:
           package sample
           import org.junit.Test
           import androidx.compose.ui.test.*
-          import androidx.compose.ui.test.junit4.createComposeRule
+          import androidx.compose.ui.test.junit4.createAndroidComposeRule
+          import androidx.activity.BackEventCompat
+          import androidx.activity.ComponentActivity
           class ProbeTest {
-           @get:org.junit.Rule val ui=createComposeRule()
-           @Test fun demo(){
-            ui.setContent{Example(true)}
-            ui.onNodeWithText("Page 12").performClick()
-            ui.waitForIdle()
-            ui.onNodeWithText("Page 9").assertIsDisplayed()
-            ui.onNodeWithText("Page 12").assertDoesNotExist()
-           }
-           @Test fun generatedDatabase(){
-            val ctx=androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
-            val db=androidx.room.Room.inMemoryDatabaseBuilder(ctx,FruitDB::class.java).build()
+           @get:org.junit.Rule val rule=createAndroidComposeRule<ComponentActivity>()
+           @Test fun preview(){
+            rule.setContent { Example(true) }
+            val current=rule.onNodeWithText("Page 12")
+            val previous=rule.onNodeWithText("Page 9")
+            current.assertIsDisplayed()
+            previous.assertDoesNotExist()
+            val events=rule.activity.onBackPressedDispatcher
+            rule.runOnIdle { events.dispatchOnBackStarted(BackEventCompat(0f,200f,0f,BackEventCompat.EDGE_LEFT)) }
+            rule.runOnIdle { events.dispatchOnBackProgressed(BackEventCompat(120f,200f,0.4f,BackEventCompat.EDGE_LEFT)) }
             try {
-              db.openHelper.writableDatabase.query("SELECT COUNT(*) FROM Fruit").use {
-                check(it.moveToFirst() && it.getInt(0)==0)
-              }
-            } finally {db.close()}
+             rule.waitUntil(5000) { rule.onAllNodesWithText("Page 9").fetchSemanticsNodes().isNotEmpty() }
+             current.assertExists()
+            } finally {
+             rule.runOnIdle { events.dispatchOnBackCancelled() }
+            }
+            current.assertIsDisplayed()
+            previous.assertDoesNotExist()
            }
           }
           EOF
@@ -199,7 +203,7 @@ jobs:
           export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
           accel=off
           if [[ -w /dev/kvm && -r /dev/kvm ]];then accel=on;fi
-          for api in 26 35; do
+          for api in 35; do
             img="system-images;android-$api;default;x86_64"
             sdkmanager "$img" 'emulator' 'platform-tools' >sdk.log 2>&1 || { tail -c 500 sdk.log; exit 1; }
             echo no | avdmanager create avd --name "neutral$api" --package "$img" --path "$ANDROID_AVD_HOME/neutral$api.avd" >create.log 2>&1 || { tail -c 500 create.log; exit 1; }
@@ -215,7 +219,7 @@ jobs:
             adb install -t mobile/build/outputs/apk/debug/*apk
             adb install -t mobile/build/outputs/apk/androidTest/debug/*apk
             timeout 300 adb shell am instrument -w demo.neutral.test/androidx.test.runner.AndroidJUnitRunner | tee results
-            grep -F 'OK (2 tests)' results
+            grep -F 'OK (1 test)' results
             adb emu kill
             wait "$pid" || true
             rm -rf "$ANDROID_AVD_HOME/neutral$api.avd"
