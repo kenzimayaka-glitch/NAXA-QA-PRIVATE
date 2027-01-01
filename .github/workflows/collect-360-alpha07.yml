@@ -17,17 +17,6 @@ jobs:
           tmp=$(mktemp -d)
           trap 'rm -rf "$tmp"' EXIT
           cd "$tmp"
-          export GIT_TERMINAL_PROMPT=0
-          git init -q source
-          cd source
-          git -c credential.helper= fetch --no-tags -q --depth=1 --filter=blob:none https://github.com/audreymendomo23-netizen/FAMILLE-NAXA.git c61c6994765df87b1715a9cd661ac40e29cb411c
-          test "$(git rev-parse FETCH_HEAD:apps/android/naxa-collect)" = "de8728a8e3e7c8dff35411ca41a4fee54a9e5469"
-          git remote add origin https://github.com/audreymendomo23-netizen/FAMILLE-NAXA.git
-          git config remote.origin.promisor true
-          git config remote.origin.partialclonefilter blob:none
-          git -c credential.helper= checkout -q FETCH_HEAD -- apps/android/naxa-collect/{settings.gradle.kts,gradle.properties,app/build.gradle.kts,app/src/main,app/src/release,app/src/hosted}
-          cd apps/android/naxa-collect
-          echo 'PUBLIC SOURCE c61c6994765df87b1715a9cd661ac40e29cb411c PRODUCT de8728a8e3e7c8dff35411ca41a4fee54a9e5469'
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           export JAVA_HOME="$JAVA_HOME_21_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
@@ -38,19 +27,272 @@ jobs:
           curl -fsSL --retry 2 "$dist" -o gradle.zip
           printf '%s  gradle.zip\n' "$(curl -fsSL "$dist.sha256")" | sha256sum -c -
           sha256sum gradle.zip
-          unzip -q gradle.zip -d "$tmp"
-
-          "$tmp/gradle-9.9.4/bin/gradle" --no-daemon --max-workers=2 --console=plain :app:assembleRelease :app:dependencies --configuration releaseRuntimeClasspath > "$tmp/log" 2>&1 || {
-           python3 - "$tmp/log" <<'PY'
-          import sys,re
-          for s in open(sys.argv[1]):
-           if re.search('^e:|^E:|^> |^FAILURE|^A problem|^Execution failed|^Could not|^Script compilation|^Build file|^ERROR:|^Plugin |^An exception|^\* What',s):
-            if not any(x in s.lower() for x in ('token','secret','password','credential','https://')): print(s[:230].strip())
-          PY
-           exit 1
+          unzip -q gradle.zip
+          cat >settings.gradle.kts <<'END'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name="CollectPublicProbe"
+          END
+          cat >build.gradle.kts <<'END'
+          plugins {
+           id("com.android.library") version "9.7.0-alpha03"
+           id("org.jetbrains.kotlin.android") version "2.5.20-Beta1" apply false
+           id("org.jetbrains.kotlin.plugin.compose") version "2.5.20-Beta1"
           }
-          grep -E 'navigation3-ui-android:|animation-android:|material3-android:|lifecycle-runtime-android:|savedstate-android:|BUILD SUCCESSFUL' "$tmp/log" | sed -E 's/.*(androidx[^ ]+).*/\1/' | sort -u | tail -20
-          apk=app/build/outputs/apk/release/app-release-unsigned.apk
-          sha256sum "$apk"
-          stat -c %s "$apk"
-          "$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging "$apk" | grep -E "^package:|^sdkVersion:|^application-label:|^launchable-activity:" | cut -c1-105
+          android {
+           namespace="sample.collect"
+           compileSdk { version=release(37) { minorApiLevel=2 } }
+           defaultConfig { minSdk=26 }
+           buildFeatures { compose=true }
+           testOptions { unitTests { isIncludeAndroidResources=true } }
+          }
+          tasks.withType<Test>().configureEach {
+           maxHeapSize="3g"
+           systemProperty("robolectric.dependency.repo.url","https://repo.maven.apache.org/maven2")
+           testLogging { events("passed","failed"); showStandardStreams=true;exceptionFormat=org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
+          }
+          dependencies {
+           testImplementation("junit:junit:4.13.2")
+           testImplementation("org.robolectric:robolectric:4.16")
+           testImplementation("androidx.compose.ui:ui-test-junit4:1.14.0-alpha03")
+           implementation(platform("androidx.compose:compose-bom-alpha:2026.12.01"))
+           implementation("androidx.compose.material3:material3:1.6.0-alpha03")
+           implementation("androidx.activity:activity-compose:1.14.0-alpha03")
+           implementation("androidx.navigation3:navigation3-runtime:1.3.0-alpha07")
+           implementation("androidx.navigation3:navigation3-ui:1.3.0-alpha07")
+           implementation("androidx.compose.animation:animation:1.14.0-alpha03")
+           implementation("androidx.compose.animation:animation-core:1.14.0-alpha03")
+           implementation("androidx.compose.animation:animation-graphics:1.14.0-alpha03")
+          }
+          END
+          mkdir -p src/main/java
+          echo '<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application android:theme="@android:style/Theme.Material.Light.NoActionBar"><activity android:name="androidx.activity.ComponentActivity" android:exported="false"/></application></manifest>' > src/main/AndroidManifest.xml
+          cat >src/main/java/Sample.kt <<'END'
+          package sample.collect
+          import androidx.compose.runtime.*
+          import androidx.navigation3.runtime.*
+          import androidx.navigation3.ui.NavDisplay
+          import androidx.compose.material3.Text
+          private data object Page : NavKey
+          @Composable internal fun Sample() {
+              val stack = remember { NavBackStack<NavKey>(Page) }
+              NavDisplay(backStack = stack, onBack = {}, entryProvider = entryProvider { entry<Page> { Text("Sample") } })
+          }
+          END
+          mkdir -p src/test/java
+          cat >src/main/java/RecordDistribution.kt <<'EOF'
+          package cm.naxa.collect
+
+          import androidx.compose.animation.core.*
+          import androidx.compose.foundation.*
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.foundation.selection.toggleable
+          import androidx.compose.foundation.shape.CircleShape
+          import androidx.compose.material3.*
+          import androidx.compose.runtime.*
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.draw.clip
+          import androidx.compose.ui.geometry.*
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.graphics.drawscope.Stroke
+          import androidx.compose.ui.platform.testTag
+          import androidx.compose.ui.semantics.*
+          import androidx.compose.ui.unit.dp
+          import java.text.NumberFormat
+
+          /** A distribution over visible records only, never a monetary balance. */
+          @Composable
+          internal fun RecordDistribution(
+              states:List<String>,labelsByState:List<String>,parts:List<Int>,palette:List<Color>,
+              filter:String?,select:((String?)->Unit)?,number:NumberFormat,quiet:Boolean,
+              summary:@Composable ()->Unit
+          ){
+              val scheme=MaterialTheme.colorScheme
+              val total=parts.sum()
+              if(total<=0)return
+              Column(Modifier.fillMaxWidth()){
+                  Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(16.dp)){
+                      Column(Modifier.weight(1f)){summary()}
+                  val fill=remember{androidx.compose.animation.core.Animatable(if(quiet)1f else 0f)}
+                  LaunchedEffect(quiet){if(quiet)fill.snapTo(1f) else fill.animateTo(1f,tween(420))}
+                  Canvas(Modifier.size(88.dp).testTag("assigned-distribution").clearAndSetSemantics{}){
+                      val band=12.dp.toPx()
+                      var from=-90f
+                      for(k in parts.indices){
+                          val span=360f*parts[k]/total
+                          if(span>0f)drawArc(palette[k].copy(alpha=if(filter==null||filter==states[k])1f else .35f),
+                              from,span*fill.value,false,Offset(band/2,band/2),
+                              Size(size.width-band,size.height-band),style=Stroke(band))
+                          from+=span
+                      }
+                  }
+                  }
+                  if(select!=null){
+                      for(k in states.indices)if(parts[k]!=0 || filter==states[k]){
+                          val active=filter==states[k]
+                          Row(Modifier.fillMaxWidth().heightIn(min=48.dp)
+                              .background(if(active)scheme.primaryContainer else Color.Transparent)
+                              .toggleable(active,role=Role.Checkbox){select(if(it)states[k] else null)}
+                              .testTag("assigned-filter-"+states[k]).padding(horizontal=8.dp,vertical=6.dp),
+                              verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+                              Spacer(Modifier.size(10.dp).clip(CircleShape).background(palette[k]))
+                              Text(labelsByState[k],Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
+                              if(active) Text("✓",Modifier.clearAndSetSemantics{})
+                              Text(number.format(parts[k]),style=MaterialTheme.typography.titleMedium.copy(fontFeatureSettings="tnum"))
+                          }
+                      }
+                      HorizontalDivider()
+                  }
+              }
+          }
+          EOF
+          cat >src/main/java/SectionBar.kt <<'EOF'
+          package cm.naxa.collect
+
+          import androidx.compose.animation.core.*
+          import androidx.compose.foundation.*
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.foundation.selection.selectable
+          import androidx.compose.foundation.shape.RoundedCornerShape
+          import androidx.compose.material3.*
+          import androidx.compose.runtime.*
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.graphics.graphicsLayer
+          import androidx.compose.ui.platform.testTag
+          import androidx.compose.ui.semantics.*
+          import androidx.compose.ui.unit.dp
+
+          @Composable internal fun SectionBar(labels:List<String>,selected:Int,rail:Boolean,dense:Boolean,go:(Int)->Unit,
+              draw:@Composable (Int,Color)->Unit){
+              val colors=MaterialTheme.colorScheme
+              @Composable fun symbol(i:Int){
+                  val quiet=!android.animation.ValueAnimator.areAnimatorsEnabled() ||
+                      androidx.compose.ui.platform.LocalContext.current.getSystemService(android.view.accessibility.AccessibilityManager::class.java)?.isTouchExplorationEnabled==true
+                  val progress by animateFloatAsState(if(selected==i)1f else 0f,tween(if(quiet)0 else 185),label="section")
+                  val ink=when{ i==2->colors.onPrimary; selected==i->colors.primary; else->colors.onSurface }
+                  Box(Modifier.size(if(i==2)46.dp else 36.dp)
+                      .graphicsLayer { scaleX=.94f+.06f*progress;scaleY=scaleX }
+                      .background(if(i==2)colors.primary else Color.Transparent,RoundedCornerShape(14.dp)),contentAlignment=Alignment.Center){
+                      draw(i,ink)
+                  }
+              }
+              @Composable fun destination(i:Int,mod:Modifier){
+                  val active=i==selected
+                  Column(mod.heightIn(min=60.dp).selectable(active,role=Role.Tab,onClick={go(i)})
+                      .testTag("collect-tab-"+i).semantics{if(dense)contentDescription=labels[i]}
+                      .padding(vertical=4.dp),horizontalAlignment=Alignment.CenterHorizontally,
+                      verticalArrangement=Arrangement.spacedBy(3.dp,Alignment.CenterVertically)){
+                      symbol(i)
+                      if(!dense)Text(labels[i],style=MaterialTheme.typography.labelSmall,
+                          textAlign=androidx.compose.ui.text.style.TextAlign.Center)
+                      Box(Modifier.width(if(active)24.dp else 0.dp).height(3.dp).background(colors.primary,RoundedCornerShape(4.dp)))
+                  }
+              }
+              if(rail){
+                  Column(Modifier.width(if(dense)80.dp else 112.dp).fillMaxHeight().background(colors.surfaceContainerLow)
+                      .navigationBarsPadding().verticalScroll(rememberScrollState()).testTag("collect-rail"),
+                      verticalArrangement=Arrangement.spacedBy(8.dp)){
+                      labels.indices.forEach{destination(it,Modifier.fillMaxWidth())}
+                  }
+              }else{
+                  Column(Modifier.fillMaxWidth().background(colors.surface).navigationBarsPadding().testTag("collect-bar")){
+                      HorizontalDivider()
+                      Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                          labels.indices.forEach{destination(it,Modifier.weight(1f))}
+                      }
+                  }
+              }
+          }
+          EOF
+          cat >src/test/java/ViewsTest.kt <<'EOF'
+          package cm.naxa.collect
+          import android.graphics.Bitmap
+          import android.graphics.Canvas
+          import androidx.activity.ComponentActivity
+          import androidx.compose.foundation.*
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.material3.*
+          import androidx.compose.runtime.*
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.platform.*
+          import androidx.compose.ui.test.*
+          import androidx.compose.ui.test.junit4.createAndroidComposeRule
+          import androidx.compose.ui.unit.*
+          import org.junit.*
+          import org.junit.runner.RunWith
+          import org.robolectric.RobolectricTestRunner
+          import org.robolectric.annotation.*
+          import java.text.NumberFormat
+          import java.util.Locale
+
+          @RunWith(RobolectricTestRunner::class)
+          @Config(sdk=[26,35],qualifiers="w360dp-h740dp-xhdpi")
+          @GraphicsMode(GraphicsMode.Mode.NATIVE)
+          @LooperMode(LooperMode.Mode.PAUSED)
+          class ViewsTest {
+              @get:Rule val ui=createAndroidComposeRule<ComponentActivity>()
+              @Test fun compactAndRail(){
+                  var lang by mutableIntStateOf(0)
+                  var rail by mutableStateOf(false)
+                  var chosen by mutableIntStateOf(0)
+                  var filter by mutableStateOf<String?>(null)
+                  val captions=listOf(listOf("Contesté","En attente","Vérifié","Clos"),
+                      listOf("Disputed","Pending","Checked","Closed"),listOf("محل نزاع","قيد الانتظار","تم التحقق","مغلق"))
+                  ui.setContent{
+                      val rtl=lang==2
+                      CompositionLocalProvider(LocalLayoutDirection provides if(rtl)LayoutDirection.Rtl else LayoutDirection.Ltr,
+                          LocalDensity provides Density(LocalDensity.current.density,if(lang==0)1f else 2f)){
+                          MaterialTheme(colorScheme=if(lang==1)darkColorScheme() else lightColorScheme()){
+                              Surface(Modifier.fillMaxSize()){
+                                  @Composable fun bar()=SectionBar(listOf("A","B","C","D","E"),chosen,rail,lang!=0,{chosen=it}){i,c->Text(i.toString(),color=c)}
+                                  Row {
+                                      if(rail)bar()
+                                      Column(Modifier.weight(1f)){
+                                          Column(Modifier.weight(1f).verticalScroll(rememberScrollState())){
+                                              RecordDistribution(listOf("D","P","C","X"),captions[lang],listOf(1,2,3,0),
+                                                  listOf(Color.Red,Color.Blue,Color.Green,Color.Gray),filter,{filter=it},
+                                                  NumberFormat.getIntegerInstance(if(rtl) Locale.forLanguageTag("ar") else Locale.ENGLISH),lang==2){
+                                                  Text("6")
+                                              }
+                                          }
+                                          if(!rail)bar()
+                                      }
+                                  }
+                              }
+                          }
+                      }
+                  }
+                  for(i in 0..2){
+                      ui.runOnIdle{lang=i;rail=i==1}
+                      ui.waitForIdle()
+                      ui.onNodeWithTag("assigned-filter-X").assertDoesNotExist()
+                      ui.onNodeWithTag("assigned-filter-P").assertIsDisplayed().assertTextContains(captions[i][1]).assertHeightIsAtLeast(48.dp).performClick().assertIsOn()
+                      ui.runOnIdle{check(filter=="P")}
+                      ui.onNodeWithTag("assigned-filter-P").performClick().assertIsOff()
+                      ui.onNodeWithTag("collect-tab-2").assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp).performClick().assertIsSelected()
+                      ui.onNodeWithTag("collect-tab-0").performClick().assertIsSelected()
+                      ui.runOnIdle{
+                          check(chosen==0 && filter==null)
+                          val v=ui.activity.window.decorView
+                          val bitmap=Bitmap.createBitmap(v.width,v.height,Bitmap.Config.ARGB_8888)
+                          v.draw(Canvas(bitmap))
+                          val p=IntArray(v.width*v.height)
+                          bitmap.getPixels(p,0,v.width,0,0,v.width,v.height)
+                          check(p.toSet().size>25)
+                          println("VIEW sdk="+android.os.Build.VERSION.SDK_INT+" variant="+i+" pixels="+p.contentHashCode())
+                          bitmap.recycle()
+                      }
+                  }
+              }
+          }
+          EOF
+          sha256sum src/main/java/{RecordDistribution,SectionBar}.kt
+          printf '%s\n' android.useAndroidX=true 'org.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8' >gradle.properties
+          ./gradle-9.9.4/bin/gradle --no-daemon --max-workers=2 --console=plain assembleRelease testReleaseUnitTest --tests cm.naxa.collect.ViewsTest > log 2>&1 || { tail -80 log; exit 1; }
+          grep -E 'VIEW sdk|PASSED|FAILED|BUILD SUCCESS' log
+          grep -E '(navigation3-|animation-|material3:material3:|BUILD SUCCESSFUL|kotlin-stdlib:)' log | sort -u | head -35 || true
+          sha256sum build/outputs/aar/*aar
