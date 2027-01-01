@@ -1,4 +1,4 @@
-name: ZippLe UI • API 35, précompilation ART des deux seuls paquets du banc après ANR
+name: ZippLe UI • Résultats nominatifs API 35 avec fenêtre adaptée à l’émulation CPU
 on:
   push:
     branches: ['qa/zipple-ux-0101']
@@ -8,7 +8,7 @@ jobs:
   ui:
     if: github.repository == 'kenzimayaka-glitch/NAXA-QA-PRIVATE' && github.event.repository.private == false
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - name: Isolated native UI verification
         shell: bash
@@ -576,15 +576,30 @@ jobs:
               timeout 172 adb shell cmd package compile -m speed "$target" | grep -E '^(Success|Failure|Error)' | head -1
             done
             sleep 25
-            timeout 300 adb shell am instrument -w cm.naxa.zipple.test/androidx.test.runner.AndroidJUnitRunner >res$api || true
+            echo "Begin instrumentation $(date -u +%FT%TZ)"
+            timeout 1100 adb shell am instrument -w -r cm.naxa.zipple.test/androidx.test.runner.AndroidJUnitRunner >res$api && code=0 || code=$?
+            echo "End instrumentation $(date -u +%FT%TZ) exit=$code"
+            grep -E '^INSTRUMENTATION_STATUS: (test|current|numtests)=|^INSTRUMENTATION_STATUS_CODE:|^INSTRUMENTATION_CODE:|^Time:|^OK |^FAILURES' res$api | cut -c1-100 | head -40 || true
             if ! grep -q 'OK (3 tests)' res$api;then
                adb logcat -b crash -d -v brief | grep -E 'FATAL EXCEPTION|Caused by:|androidx\.|cm\.naxa\.zipple|java\.lang\.|(IllegalState|IllegalArgument|NullPointer|Timeout)Exception' | head -28 | cut -c1-155 || true
                adb logcat -d -s ActivityManager:E | grep -E 'cm.naxa.zipple' | head -6|cut -c1-235 || true
             fi
-            head -10 res$api | cut -c1-200
+            grep -E '^(java.lang.|androidx.test.|INSTRUMENTATION_STATUS: stack=)' res$api | head -4 | cut -c1-180 || true
             grep -E '^OK|^Tests run|^Time|^java|^android|^INSTRUMENTATION|^FAILURES|^com\.|^Process' res$api | head -15 |cut -c1-190 || true
             adb emu kill || true
             wait "$pid" || true
           done
-          for api in 35;do grep -q 'OK (3 tests)' res$api;done
+          python3 - <<'PY'
+          import re
+          report=open("res35").read().replace("\r","")
+          passed=[]
+          test=None
+          for line in report.splitlines():
+           if line.startswith("INSTRUMENTATION_STATUS: test="):test=line.split("=",1)[1].strip()
+           if line.strip()=="INSTRUMENTATION_STATUS_CODE: 0" and test:passed.append(test)
+          assert sorted(passed)==["enlarged","ltr","rtl"],("validated",passed)
+          assert re.search(r"^INSTRUMENTATION_CODE: -1$",report,re.M) and "FAILURES" not in report
+          print("API35 VERIFIED",sorted(passed))
+          PY
+          test "$code" = 0
           
