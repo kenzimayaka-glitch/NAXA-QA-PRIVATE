@@ -1,4 +1,4 @@
-name: Loyable Android 360 - Synthetic API 35 predictive preview cancellation
+name: Loyable Android 360 - Synthetic SDK checks with software CPU
 on:
   push:
     branches: ['qa/loyable-360-p2-dffc0a0a']
@@ -7,10 +7,14 @@ permissions: {}
 jobs:
   check:
     if: github.repository == 'kenzimayaka-glitch/NAXA-QA-PRIVATE' && github.event.repository.private == false && github.run_attempt == 1 && github.ref == 'refs/heads/qa/loyable-360-p2-dffc0a0a'
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [26, 35]
     runs-on: ubuntu-24.04
-    timeout-minutes: 14
+    timeout-minutes: 28
     steps:
-      - name: Synthetic API 35 predictive preview cancellation
+      - name: Synthetic SDK checks with software CPU
         shell: bash
         run: |
           set -euo pipefail
@@ -176,6 +180,22 @@ jobs:
           import androidx.activity.ComponentActivity
           class ProbeTest {
            @get:org.junit.Rule val rule=createAndroidComposeRule<ComponentActivity>()
+           @Test fun demo(){
+            rule.setContent{Example(true)}
+            rule.onNodeWithText("Page 12").performClick()
+            rule.waitForIdle()
+            rule.onNodeWithText("Page 9").assertIsDisplayed()
+            rule.onNodeWithText("Page 12").assertDoesNotExist()
+           }
+           @Test fun generatedDatabase(){
+            val ctx=androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
+            val db=androidx.room.Room.inMemoryDatabaseBuilder(ctx,FruitDB::class.java).build()
+            try {
+              db.openHelper.writableDatabase.query("SELECT COUNT(*) FROM Fruit").use {
+                check(it.moveToFirst() && it.getInt(0)==0)
+              }
+            } finally {db.close()}
+           }
            @Test fun preview(){
             rule.setContent { Example(true) }
             val current=rule.onNodeWithText("Page 12")
@@ -201,25 +221,28 @@ jobs:
           export ANDROID_USER_HOME="$work/user" ANDROID_EMULATOR_HOME="$work/user" ANDROID_AVD_HOME="$work/user/avd"
           mkdir -p "$ANDROID_AVD_HOME"
           export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
-          accel=off
-          if [[ -w /dev/kvm && -r /dev/kvm ]];then accel=on;fi
-          for api in 35; do
+          export ANDROID_I_WANT_MY_TCG=yes
+          for api in "${{ matrix.api }}"; do
             img="system-images;android-$api;default;x86_64"
             sdkmanager "$img" 'emulator' 'platform-tools' >sdk.log 2>&1 || { tail -c 500 sdk.log; exit 1; }
             echo no | avdmanager create avd --name "neutral$api" --package "$img" --path "$ANDROID_AVD_HOME/neutral$api.avd" >create.log 2>&1 || { tail -c 500 create.log; exit 1; }
             printf '\nhw.lcd.width=390\nhw.lcd.height=800\nhw.lcd.density=160\n' >>"$ANDROID_AVD_HOME/neutral$api.avd/config.ini"
-            emulator -avd "neutral$api" -no-snapshot -no-window -no-boot-anim -no-audio -accel "$accel" -cores 2 -gpu swiftshader -memory 2048 >emu.log 2>&1 &
+            emulator -avd "neutral$api" -no-snapshot -no-window -no-boot-anim -no-audio -accel off -cores 1 -gpu swiftshader -memory 2048 >emu.log 2>&1 &
             pid=$!
-            for i in {1..135};do if ! kill -0 "$pid" 2>/dev/null;then tail -c 500 emu.log; exit 1;fi
+            for i in {1..230};do if ! kill -0 "$pid" 2>/dev/null;then tail -c 500 emu.log; exit 1;fi
               if timeout 3 adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1;then break;fi; sleep 2;done
-            test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+            test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 || { tail -c 540 emu.log; exit 1; }
             test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = "$api"
             echo "API $api"
             adb shell input keyevent 82
             adb install -t mobile/build/outputs/apk/debug/*apk
             adb install -t mobile/build/outputs/apk/androidTest/debug/*apk
-            timeout 300 adb shell am instrument -w demo.neutral.test/androidx.test.runner.AndroidJUnitRunner | tee results
-            grep -F 'OK (1 test)' results
+            adb shell input keyevent 82
+            tests=sample.ProbeTest
+            expected=3
+            if [[ "$api" == 26 ]]; then tests='sample.ProbeTest#demo,sample.ProbeTest#generatedDatabase'; expected=2;fi
+            timeout 760 adb shell am instrument -w -e class "$tests" demo.neutral.test/androidx.test.runner.AndroidJUnitRunner | tee results
+            grep -F "OK ($expected tests)" results
             adb emu kill
             wait "$pid" || true
             rm -rf "$ANDROID_AVD_HOME/neutral$api.avd"
