@@ -55,5 +55,5 @@ tasks.register("versions") {
 tasks.withType<Test>().configureEach {
     javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
     maxHeapSize = "2600m"
-    testLogging { events("passed","failed","skipped"); exceptionFormat=org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
+    testLogging { showStandardStreams=true; events("passed","failed","skipped"); exceptionFormat=org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }

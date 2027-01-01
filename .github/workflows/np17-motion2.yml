@@ -1,0 +1,20 @@
+name: NP17 native presentation continuity
+on:
+  push:
+    branches: ['qa/np17-pass2-motion-0101']
+    paths: ['qa/np17-foundation/**', '.github/workflows/np17-motion2.yml']
+permissions:
+  contents: read
+jobs:
+  isolated:
+    if: github.repository == 'kenzimayaka-glitch/NAXA-QA-PRIVATE' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 13
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          sparse-checkout: qa/np17-foundation
+          persist-credentials: false
+      - name: Exercise only new return and layout cases
+        working-directory: qa/np17-foundation
+        run: bash motion2.sh
