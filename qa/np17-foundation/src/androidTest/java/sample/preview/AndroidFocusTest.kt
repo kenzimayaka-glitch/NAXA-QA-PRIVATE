@@ -20,10 +20,10 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class AndroidFocusTest {
     @get:Rule val ui=createComposeRule()
-    private fun exercise(rtl:Boolean) {
-        val list=if(rtl) listOf("الكل","مقبول","تم الإرسال","مرفوض") else listOf("1 j","7 j","30 j","90 j","180 j","365 j")
-        val origin=if(rtl) 0 else 1
-        val events=mutableListOf<Int>()
+    private fun exercise(rtl:Boolean,frStatus:Boolean=false) {
+        val list=if(rtl) listOf("الكل","مقبول","تم الإرسال","مرفوض") else if(frStatus)listOf("Tous","Accepté","Envoyé","Refusé") else listOf("1 j","7 j","30 j","90 j","180 j","365 j")
+        val origin=if(rtl || frStatus) 0 else 1
+        val events=java.util.concurrent.CopyOnWriteArrayList<Int>()
         val bridge=InstrumentationRegistry.getInstrumentation().uiAutomation
         ui.setContent {
             val d=LocalDensity.current
@@ -75,6 +75,7 @@ class AndroidFocusTest {
         }
         ui.runOnIdle { Assert.assertEquals(listOf(list.lastIndex,origin),events) }
     }
+    @Test fun statusViaAndroidFr() = exercise(false,true)
     @Test fun periodViaAndroid() = exercise(false)
     @Test fun statusViaAndroidRtl() = exercise(true)
 }

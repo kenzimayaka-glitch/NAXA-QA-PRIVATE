@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
-echo '89683d336e07bc1109b536fd8c95871508c8b5eb4f23726c6a8d30131f58a67e  src/main/java/sample/preview/Dispensary.kt' | sha256sum -c -
+echo '5fb6af0c63ed27d6665ba47085909770ea7f7b75509b51aa54fae46acb4d2c76  src/main/java/sample/preview/Dispensary.kt' | sha256sum -c -
 export JAVA_HOME="$JAVA_HOME_17_X64"
 export PATH="$JAVA_HOME/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
 tmp="$RUNNER_TEMP/floor"
 mkdir -p "$tmp"
 export ANDROID_AVD_HOME="$tmp/avd"
 mkdir -p "$ANDROID_AVD_HOME"
-img='system-images;android-35;default;x86_64'
+img='system-images;android-35;aosp_atd;x86_64'
 sdkmanager 'platforms;android-37.2' 'build-tools;35.0.0' 'emulator' "$img" >"$tmp/sdk.log" 2>&1 || { echo SDK_UNAVAILABLE; grep -E 'Warning:|Error:' "$tmp/sdk.log" | head -4; exit 1; }
 avdmanager create avd --name floor35 --device pixel_2 --package "$img" --path "$ANDROID_AVD_HOME/floor35.avd" --force </dev/null >"$tmp/avd.log" 2>&1 || { echo AVD_UNAVAILABLE; exit 1; }
 sed -i -e 's/^hw.lcd.density.*/hw.lcd.density=160/' -e 's/^hw.lcd.width.*/hw.lcd.width=320/' -e 's/^hw.lcd.height.*/hw.lcd.height=640/' "$ANDROID_AVD_HOME/floor35.avd/config.ini"
@@ -39,7 +39,7 @@ adb shell svc power stayon true
 adb shell settings put system screen_off_timeout 1800000
 adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
-sleep 8
+sleep 14
 adb shell wm density 160
 adb shell wm size 320x640
 adb shell wm density
@@ -50,6 +50,16 @@ for apk in build/outputs/apk/debug/*.apk build/outputs/apk/androidTest/debug/*.a
 done
 adb shell wm dismiss-keyguard
 adb shell input keyevent KEYCODE_WAKEUP
-timeout 430 adb shell am instrument -w -r sample.preview.test/androidx.test.runner.AndroidJUnitRunner > "$tmp/status" || { echo 'Instrument unavailable'; exit 1; }
+adb shell pm list instrumentation sample.preview
+adb shell cmd package compile -m speed -f sample.preview
+adb shell cmd package compile -m speed -f sample.preview.test
+adb shell input keyevent 82
+adb shell wm dismiss-keyguard
+timeout 510 adb shell am instrument -e disableAnalytics true -e class sample.preview.AndroidFocusTest -w -r sample.preview.test/androidx.test.runner.AndroidJUnitRunner > "$tmp/status" || { echo 'Instrument unavailable'; exit 1; }
+if ! grep -q 'OK (3 tests)' "$tmp/status"; then
+  grep -E '^(INSTRUMENTATION_(RESULT|STATUS|FAILED)|[a-zA-Z]+[:.])' "$tmp/status" | cut -c1-180 | tail -38 || true
+  adb logcat -b crash -d -t 100 | grep -E 'AndroidRuntime.*(sample.preview|Exception|Error|androidx.compose)' | cut -c1-180 | tail -15 || true
+  adb shell dumpsys activity exit-info sample.preview | grep -E 'reason=|status=' | cut -c1-160 | head -6 || true
+fi
 grep -E 'OK \(|INSTRUMENTATION_CODE|FAILURES|AssertionError|Exception|Tests run|^at sample\.preview|^Time:|^Error:|^Caused by:' "$tmp/status" | cut -c1-200 | head -30 || true
-grep -q 'OK (2 tests)' "$tmp/status"
+grep -q 'OK (3 tests)' "$tmp/status"
