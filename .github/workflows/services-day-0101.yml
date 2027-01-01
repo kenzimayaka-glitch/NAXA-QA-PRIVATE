@@ -135,14 +135,16 @@ jobs:
                           listOf(paper,paper.copy(alpha=.89f),paper.copy(alpha=.82f))))
                           .padding(start=20.dp,end=20.dp,top=12.dp,bottom=12.dp)) {
                           CompositionLocalProvider(LocalContentColor provides ink) {
-                              mark()
                               Text(title,Modifier.semantics { heading() },style=MaterialTheme.typography.headlineMedium,
                                   fontWeight=FontWeight.ExtraBold,color=ink)
                               if(!line.isNullOrBlank()) Text(line,style=MaterialTheme.typography.bodyLarge,color=ink)
                           }
                       }
-                      Spacer(Modifier.fillMaxWidth().height(96.dp).background(Brush.verticalGradient(
-                          listOf(paper.copy(alpha=.82f), Color.Transparent))))
+                      Box(Modifier.fillMaxWidth().heightIn(min=130.dp)
+                          .background(Brush.verticalGradient(0f to paper.copy(alpha=.82f),.30f to Color.Transparent,
+                              .63f to Color(0xd9000000), 1f to Color(0xe0000000)))
+                          .padding(start=20.dp,end=20.dp,top=74.dp,bottom=8.dp),
+                          contentAlignment=Alignment.BottomStart) { mark() }
                       Row(Modifier.padding(start=20.dp,end=20.dp,bottom=16.dp).background(paper)
                           .heightIn(min=52.dp).padding(horizontal=16.dp,vertical=10.dp),
                           verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
@@ -294,11 +296,12 @@ jobs:
             ui.setContent {
              MaterialTheme {
               Column {
-               DayOpening("Vendredi","Atelier A","Ouvrir",{opened++}) { Spacer(Modifier.matchParentSize().background(Color.White)) }
+               DayOpening("Vendredi","Atelier A","Ouvrir",{opened++},mark={Text("Essai visuel",color=Color.White)}) { Spacer(Modifier.matchParentSize().background(Color.White)) }
                TaskLine("Choisir","Essai") {opened+=2}
               }
              }
             }
+            ui.onNodeWithText("Essai visuel").assertIsDisplayed()
             ui.onNodeWithText("Ouvrir").assertIsDisplayed().assertHasClickAction().performClick()
             ui.onNodeWithText("Choisir").assertIsDisplayed().assertHasClickAction().performClick()
             ui.runOnIdle { Assert.assertEquals(3,opened) }
@@ -318,6 +321,22 @@ jobs:
              ui.onNodeWithTag(label).assertIsSelected()
             }
            }
+           @Test fun interruptedReturn() {
+            val history=mutableStateOf(listOf("A"))
+            ui.setContent {
+             MaterialTheme { DayPages(history.value,Modifier,{history.value=listOf("A")}) { key ->
+              TaskLine(key,"") { history.value=listOf("A","B") }
+             }}
+            }
+            ui.mainClock.autoAdvance=false
+            ui.runOnIdle { history.value=listOf("A","B") }
+            ui.mainClock.advanceTimeBy(64)
+            ui.runOnUiThread { history.value=listOf("A") }
+            ui.mainClock.advanceTimeBy(420)
+            ui.mainClock.autoAdvance=true
+            ui.onNodeWithText("A").assertIsDisplayed()
+            ui.onNodeWithText("B").assertDoesNotExist()
+           }
            @Test fun goBack() {
             ui.setContent {
              var stack by remember { mutableStateOf(listOf("A")) }
@@ -333,4 +352,4 @@ jobs:
           sha256sum gradle.zip src/main/java/studio/day/Day.kt
           ./gradle-9.9.4/bin/gradle --max-workers=2 --no-daemon --console=plain assembleRelease versionsDay
           sha256sum build/outputs/aar/*.aar
-          ./gradle-9.9.4/bin/gradle --max-workers=2 --no-daemon --console=plain testDebugUnitTest --tests '*index*' --tests '*[26]*' || { grep -oh '<failure message=.*' build/test-results/testDebugUnitTest/*.xml | cut -c1-300; exit 1; }
+          ./gradle-9.9.4/bin/gradle --max-workers=1 --no-daemon --console=plain testDebugUnitTest --tests '*index*' --tests '*[26]*' || { grep -oh '<failure message=.*' build/test-results/testDebugUnitTest/*.xml | cut -c1-300; exit 1; }
