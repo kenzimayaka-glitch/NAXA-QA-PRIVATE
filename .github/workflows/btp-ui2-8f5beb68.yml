@@ -1,0 +1,73 @@
+name: BTP cockpit guest
+on:
+  push:
+    branches: [qa/btp-ui2-8f5beb68]
+    paths: ['.github/workflows/btp-ui2-8f5beb68.yml']
+permissions: {}
+jobs:
+  guest:
+    if: github.repository == 'kenzimayaka-glitch/NAXA-QA-PRIVATE' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: BTP guest
+        shell: bash
+        run: |
+          set -euo pipefail
+          t=$(mktemp -d)
+          trap 'cd /; rm -rf -- "$t"' EXIT
+          cd "$t"
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+          sha=8f5beb681414de8d430ce199f1325607fb7ecd3f
+          root=apps/android/naxa-btp
+          echo BTP_PHASE public-read
+          git init -q
+          git remote add origin https://github.com/audreymendomo23-netizen/FAMILLE-NAXA.git
+          git config remote.origin.promisor true
+          git config remote.origin.partialclonefilter blob:none
+          git fetch --quiet --depth=1 --no-tags --filter=blob:none origin "$sha" 2>fetch.log || { grep -Eo '403|404|422|not found|Authentication failed|could not read Username|not our ref|timed out' fetch.log |head -2|sed 's/^/BTP_STOP /';exit 11; }
+          test "$(git rev-parse FETCH_HEAD)" = "$sha"
+          test "$(git rev-parse "$sha:$root")" = 7a76fb0837beb8dc2d9f516c9211e3769a6831ca
+          git checkout -q "$sha" -- "$root"/{settings.gradle.kts,gradle.properties,app/build.gradle.kts,app/src/main,app/src/androidTest/java/CockpitEntry20270101Test.kt} 2>fetch.log
+          cd "$root"
+          test ! -e app/google-services.json
+          test "$(find app/src/main -type f |wc -l)" = 109
+          if find . -type l|grep -q . || grep -rIEl '(BEGIN [A-Z ]*PRIVATE KEY|AIza[A-Za-z0-9_-]{35}|sb_secret_[A-Za-z0-9_-]{16,}|gh[pousr]_[[:alnum:]]{26,})' app |grep -q .; then echo BTP_STOP excluded;exit 12;fi
+          echo BTP_READ "$sha" "$(git rev-parse "$sha:$root/app/src/main")"
+          export JAVA_HOME="$JAVA_HOME_17_X64" GRADLE_USER_HOME="$t/cache"
+          export PATH="$JAVA_HOME/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          echo BTP_PHASE tooling
+          sdkmanager "platforms;android-37.2" > "$t/sdk.log" 2>&1
+          curl -fsSL --max-time 150 https://services.gradle.org/distributions/gradle-9.9.4-bin.zip -o "$t/g.zip"
+          echo "b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b  $t/g.zip"|sha256sum -c -
+          unzip -q "$t/g.zip" -d "$t"
+          echo BTP_PHASE build
+          "$t/gradle-9.9.4/bin/gradle" --no-daemon --max-workers=2 :app:assembleDebug :app:assembleDebugAndroidTest >"$t/build.log" 2>&1 || {
+          grep -E '(^e: |^> |^Execution failed|^Could not|^A problem|^ +>|^Script compilation|^FAILURE|^Build file|^ERROR:)' "$t/build.log" |grep -vE '(^> Task|https?://)'|sed -E 's|.*/([^ /]+\.kt[s]?:)|\1|;s/[[:alnum:]_-]{32,}/.../g;s/^/BTP_ERROR /'|head -24|cut -c1-220 || true
+          exit 13; }
+          echo BTP_DEBUG "$(sha256sum app/build/outputs/apk/debug/app-debug.apk|cut -c1-64)"
+          test -e /dev/kvm
+          sudo chmod 666 /dev/kvm
+          for api in 26 35; do
+           echo BTP_PHASE emulator "$api"
+           img="system-images;android-$api;default;x86_64"
+           sdkmanager "emulator" "$img" >"$t/sdk.log" 2>&1
+           echo no |avdmanager create avd -n "site$api" -k "$img" >"$t/avd.log" 2>&1
+           emulator -avd "site$api" -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect -camera-back none -camera-front none -memory 2304 -port 5554 >"$t/emu.log" 2>&1 &
+           pid=$!
+           export ANDROID_SERIAL=emulator-5554
+           timeout 250 bash -c 'adb wait-for-device; until adb shell getprop sys.boot_completed |grep -q 1;do sleep 3;done'
+           test "$(adb shell getprop ro.build.version.sdk|tr -d '\r')" = "$api"
+           adb shell input keyevent 82
+           adb install -t app/build/outputs/apk/debug/app-debug.apk >/dev/null
+           adb install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk >/dev/null
+           echo BTP_TEST "$api"
+           timeout 150 adb shell am instrument -w -r -e btpDisposableGuest yes -e class cm.naxa.btp.CockpitEntry20270101Test cm.naxa.btp.test/androidx.test.runner.AndroidJUnitRunner > "$t/result"
+           grep -E '^(OK |INSTRUMENTATION_STATUS_CODE:|Tests run:|INSTRUMENTATION_CODE:)' "$t/result"|sed 's/^/BTP_RESULT /'
+           if ! grep -q '^OK (1 test)' "$t/result" || ! grep -q '^INSTRUMENTATION_STATUS_CODE: 0' "$t/result";then
+           grep -Eo '[[:alnum:].]+(Error|Exception)|[[:alnum:]]+\.kt:[0-9]+' "$t/result"|head -18|sed 's/^/BTP_FAIL /' || true
+           adb logcat -d -b crash |grep -Eo '[[:alnum:].]+(Error|Exception)|[[:alnum:]]+\.kt:[0-9]+'|head -10|sed 's/^/BTP_CRASH /' || true
+           exit 14
+           fi
+           adb emu kill >/dev/null;wait "$pid" || true
+          done
