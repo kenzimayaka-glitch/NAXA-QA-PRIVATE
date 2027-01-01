@@ -41,8 +41,19 @@ jobs:
            compileSdk { version=release(37) { minorApiLevel=2 } }
            defaultConfig { minSdk=26 }
            buildFeatures { compose=true }
+           testOptions { unitTests.isIncludeAndroidResources=true }
+          }
+          tasks.withType<Test>().configureEach {
+           maxHeapSize="2g"
+           systemProperty("robolectric.dependency.repo.url","https://repo.maven.apache.org/maven2")
+           testLogging { events("passed","failed","skipped"); showStandardStreams=true }
           }
           dependencies {
+           testImplementation("junit:junit:4.13.2")
+           testImplementation("org.robolectric:robolectric:4.16.1")
+           testImplementation("androidx.compose.ui:ui-test-junit4:1.14.0-alpha03")
+           debugImplementation("androidx.compose.ui:ui-test-manifest:1.14.0-alpha03")
+           testImplementation("androidx.test.ext:junit:1.4.0-alpha04")
            implementation(platform("androidx.compose:compose-bom-alpha:2026.12.01"))
            implementation("androidx.compose.material3:material3:1.6.0-alpha03")
            implementation("androidx.activity:activity-compose:1.14.0-alpha03")
@@ -189,7 +200,7 @@ jobs:
                       labels.forEachIndexed { i,label ->
                           val selected=i==active
                           val fill by animateFloatAsState(if(selected)1f else 0f,if(reduced)snap() else tween(190),label="index")
-                          Column(Modifier.weight(1f).fillMaxHeight().testTag(tags[i])
+                          Column(Modifier.weight(1f).fillMaxHeight().heightIn(min=52.dp).testTag(tags[i])
                               .selectable(selected,role=Role.Tab,onClick={onSelect(i)})
                               .semantics { if(large) contentDescription=label }
                               .padding(bottom=6.dp),horizontalAlignment=Alignment.CenterHorizontally) {
@@ -212,7 +223,7 @@ jobs:
           }
           
           @Composable
-          internal fun <K:Any> DayPages(stack:List<K>,modifier:Modifier,back:()->Unit,body:@Composable(K)->Unit) {
+          internal fun <K:Any> DayPages(stack:List<K>,modifier:Modifier,back:()->Unit,body: @Composable (K) -> Unit) {
               val reduced=still()
               val axis=if(LocalLayoutDirection.current==LayoutDirection.Rtl)-1 else 1
               NavDisplay(backStack=stack,modifier=modifier,onBack=back,entryDecorators=emptyList(),
@@ -243,6 +254,68 @@ jobs:
                   } })
           }
           EOF
+          mkdir -p src/test/java/studio/day
+          cat >src/test/java/studio/day/DisplayTest.kt <<'EOF'
+          package studio.day
+          import androidx.compose.ui.test.junit4.createComposeRule
+          import androidx.compose.ui.test.*
+          import androidx.compose.ui.unit.*
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.foundation.background
+          import androidx.compose.runtime.*
+          import androidx.compose.material3.*
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.platform.*
+          import androidx.compose.ui.graphics.Color
+          import org.junit.*
+          import org.junit.runner.RunWith
+          import org.robolectric.RobolectricTestRunner
+          import org.robolectric.annotation.Config
+          
+          @RunWith(RobolectricTestRunner::class)
+          @Config(sdk=[35],qualifiers="w360dp-h800dp")
+          class DisplayTest {
+           @get:Rule val ui=createComposeRule()
+           @Test fun openingAndTask() {
+            var opened=0
+            ui.setContent {
+             MaterialTheme {
+              Column {
+               DayOpening("Vendredi","Atelier A","Ouvrir",{opened++}) { Spacer(Modifier.matchParentSize().background(Color.White)) }
+               TaskLine("Choisir","Essai") {opened+=2}
+              }
+             }
+            }
+            ui.onNodeWithText("Ouvrir").assertIsDisplayed().assertHasClickAction().performClick()
+            ui.onNodeWithText("Choisir").assertIsDisplayed().assertHasClickAction().performClick()
+            ui.runOnIdle { Assert.assertEquals(3,opened) }
+           }
+           @Test fun indexRtl() {
+            val labels=listOf("أ","ب","ج","د","ه")
+            ui.setContent {
+             var i by remember { mutableIntStateOf(0) }
+             CompositionLocalProvider(LocalDensity provides Density(2f,2f),LocalLayoutDirection provides LayoutDirection.Rtl){
+              MaterialTheme(colorScheme=darkColorScheme()){DayIndex(labels,i,labels,{i=it}) { _,_-> Spacer(Modifier.size(28.dp)) }}
+             }
+            }
+            for(label in labels) {
+             ui.onNodeWithTag(label).assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp).assertHasClickAction().performClick()
+             ui.onNodeWithTag(label).assertIsSelected()
+            }
+           }
+           @Test fun goBack() {
+            ui.setContent {
+             var stack by remember { mutableStateOf(listOf("A")) }
+             MaterialTheme { DayPages(stack,Modifier,{stack=listOf("A")}) { key ->
+              TaskLine(key,"") {stack=if(key=="A") listOf("A","B") else listOf("A")}
+             }}
+            }
+            for(key in listOf("A","B")) ui.onNodeWithText(key).assertIsDisplayed().performClick()
+            ui.onNodeWithText("A").assertIsDisplayed()
+           }
+          }
+          EOF
           sha256sum gradle.zip src/main/java/studio/day/Day.kt
           ./gradle-9.9.4/bin/gradle --max-workers=2 --no-daemon --console=plain assembleRelease versionsDay
           sha256sum build/outputs/aar/*.aar
+          ./gradle-9.9.4/bin/gradle --max-workers=2 --no-daemon --console=plain testDebugUnitTest || { grep -oh '<failure message=.*' build/test-results/testDebugUnitTest/*.xml | cut -c1-300; exit 1; }
