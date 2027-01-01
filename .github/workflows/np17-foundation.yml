@@ -21,6 +21,7 @@ jobs:
           set -euo pipefail
           export JAVA_HOME="$JAVA_HOME_17_X64"
           export PATH="$JAVA_HOME/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          echo "89683d336e07bc1109b536fd8c95871508c8b5eb4f23726c6a8d30131f58a67e  src/main/java/sample/preview/Dispensary.kt" | sha256sum -c -
           python3 -u versions.py
           sdkmanager --list | grep -E 'platforms;android-37|build-tools;37' | head -25 || true
           sdkmanager "platforms;android-37.2" > "$RUNNER_TEMP/sdk" 2>&1 || tail -5 "$RUNNER_TEMP/sdk"
@@ -30,5 +31,5 @@ jobs:
           curl -fsSL "$url" -o "$RUNNER_TEMP/tool.zip"
           echo "$(curl -fsSL "$url.sha256")  $RUNNER_TEMP/tool.zip" | tee /dev/stderr | sha256sum -c -
           unzip -q "$RUNNER_TEMP/tool.zip" -d "$RUNNER_TEMP"
-          "$RUNNER_TEMP/gradle-9.9.4/bin/gradle" --no-daemon --no-build-cache --max-workers=2 --console=plain versions assembleRelease
+          "$RUNNER_TEMP/gradle-9.9.4/bin/gradle" --no-daemon --no-build-cache --max-workers=2 --console=plain versions assembleRelease testDebugUnitTest
           sha256sum build/outputs/apk/release/*.apk

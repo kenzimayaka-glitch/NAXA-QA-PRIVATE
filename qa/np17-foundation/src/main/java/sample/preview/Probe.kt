@@ -11,7 +11,7 @@ import kotlinx.serialization.Serializable
 @Composable
 fun Probe() {
     val stack = rememberNavBackStack(Root)
-    NavDisplay(backStack = stack, entryProvider = entryProvider {
+    NavDisplay(backStack = stack, predictivePopTransformSpec = { event -> cm.naxa.app.presentation.returningSheet(event,true,false) }, entryProvider = entryProvider {
         entry<Root> { Text("Sample") }
     })
 }

@@ -11,6 +11,7 @@ android {
         minSdk = 26
         targetSdk = 35
     }
+    testOptions { unitTests.isIncludeAndroidResources = true }
     buildFeatures { compose = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -18,7 +19,13 @@ android {
     }
 }
 dependencies {
-    implementation(platform("androidx.compose:compose-bom-alpha:2026.12.00"))
+    implementation("androidx.compose.material:material-icons-extended:1.7.8")
+    testImplementation("androidx.compose.ui:ui-test-junit4:1.14.0-alpha03")
+    debugImplementation("androidx.compose.ui:ui-test-manifest:1.14.0-alpha03")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.16.1")
+    testImplementation("androidx.test:core:1.8.0-alpha04")
+    implementation(platform("androidx.compose:compose-bom-alpha:2026.12.01"))
     implementation("androidx.activity:activity-compose:1.14.0-alpha03")
     implementation("androidx.navigation3:navigation3-runtime:1.3.0-alpha07")
     implementation("androidx.navigation3:navigation3-ui:1.3.0-alpha07")
@@ -39,4 +46,9 @@ tasks.register("versions") {
             println("DEP ${it.moduleVersion.id} $hash")
         }
     }
+}
+
+tasks.withType<Test>().configureEach {
+    maxHeapSize = "2600m"
+    testLogging { events("passed","failed","skipped"); exceptionFormat=org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }
