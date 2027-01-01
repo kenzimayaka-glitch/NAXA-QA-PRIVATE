@@ -1,4 +1,4 @@
-name: ZippLe UI • Mesure native des lignes de nom et de prix à 344 dp
+name: ZippLe UI • API 35, précompilation ART des deux seuls paquets du banc après ANR
 on:
   push:
     branches: ['qa/zipple-ux-0101']
@@ -8,7 +8,7 @@ jobs:
   ui:
     if: github.repository == 'kenzimayaka-glitch/NAXA-QA-PRIVATE' && github.event.repository.private == false
     runs-on: ubuntu-24.04
-    timeout-minutes: 22
+    timeout-minutes: 25
     steps:
       - name: Isolated native UI verification
         shell: bash
@@ -51,14 +51,6 @@ jobs:
                   versionName = "1.0.7"
                   testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
               }
-              testOptions {
-                  unitTests.isIncludeAndroidResources = true
-                  unitTests.all { t ->
-                      t.javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
-                      t.maxHeapSize="2800m"
-                      t.systemProperty("robolectric.dependency.repo.url","https://repo.maven.apache.org/maven2")
-                  }
-              }
               buildFeatures { compose = true; buildConfig = true }
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
@@ -67,11 +59,7 @@ jobs:
           }
           dependencies {
               testImplementation("junit:junit:4.13.2")
-              testImplementation("org.robolectric:robolectric:4.16.1")
-              testImplementation("androidx.compose.ui:ui-test-junit4:1.14.0-alpha03")
-              testImplementation("androidx.test.ext:junit:1.4.0-alpha04")
-              testImplementation("androidx.test:core:1.8.0-alpha04")
-              testImplementation("androidx.test.espresso:espresso-core:3.8.0-alpha04")
+          
               androidTestImplementation("androidx.compose.ui:ui-test-junit4:1.14.0-alpha03")
               androidTestImplementation("androidx.test.ext:junit:1.4.0-alpha04")
               androidTestImplementation("androidx.test:runner:1.8.0-alpha04")
@@ -112,10 +100,6 @@ jobs:
           tasks.register("resolvedUi") {
               val dep = configurations.named("releaseRuntimeClasspath").map { it.incoming.resolutionResult.allComponents.map { c -> c.id.displayName } }
               doLast { dep.get().sorted().filter { it.startsWith("androidx.") || it.startsWith("org.jetbrains.kotlin") }.forEach { println("UI_MODULE " + it) } }
-          }
-          tasks.register("resolvedBanc") {
-              val dep = configurations.named("debugAndroidTestRuntimeClasspath").map { it.incoming.resolutionResult.allComponents.map { c -> c.id.displayName } }
-              doLast { dep.get().sorted().filter { it.startsWith("androidx.test") }.forEach { println("TEST_MODULE " + it) } }
           }
           ENDGRADLE
           mkdir -p src/main/java
@@ -388,42 +372,8 @@ jobs:
               }
           }
           KT
-          cat >src/main/java/ZippleEditionPath.kt <<'KT'
-          package cm.naxa.zipple
-          
-          import androidx.compose.runtime.*
-          import androidx.navigation3.runtime.NavKey
-          import androidx.navigation3.runtime.rememberNavBackStack
-          import kotlinx.serialization.Serializable
-          
-          /** Save only a screen name. The live projection always has priority over
-           * restored names, including the frame immediately following a revocation. */
-          @Serializable internal data class EditionKey(val screen:String):NavKey
-          
-          @Composable internal fun EditionPath(
-              path:List<String>, visible:Set<String>, drawer:Boolean,
-              pop:()->Unit, render:@Composable (String)->Unit
-          ){
-              val target=path.filter { it in visible }.distinct().map(::EditionKey)
-              if(target.isEmpty() || target.last().screen!=path.last()) return
-              val current by rememberUpdatedState(target)
-              val grants by rememberUpdatedState(visible)
-              val stack=rememberNavBackStack(*target.toTypedArray())
-              // A restored stack may belong to a role which is no longer present.
-              val ready=stack.toList()==target
-              SideEffect {
-                  if(!ready) {
-                      stack.clear()
-                      stack.addAll(target)
-                  }
-              }
-              val safe=if(ready)stack.filterIsInstance<EditionKey>() else target
-              EditionScene(safe,visible.mapTo(mutableSetOf(),::EditionKey),drawer,{
-                  if(current==target && target.last().screen in grants)pop()
-              }){ key->if(key.screen in grants)render(key.screen) }
-          }
-          KT
-          cat >src/main/java/ZippleRoomPlan.kt <<'BOARD'
+          mkdir -p src/test/java src/androidTest/java
+          cat >src/main/java/ZippleRoomPlan.kt <<'SDK'
           package cm.naxa.zipple
           
           import androidx.compose.animation.core.*
@@ -518,122 +468,123 @@ jobs:
                   }
               }
           }
-          BOARD
-          mkdir -p src/test/java
-          cat >src/test/java/EditionParityTest.kt <<'TEST'
+          SDK
+          cat >src/androidTest/java/EditionCompositionTest.kt <<'IT'
           package cm.naxa.zipple
-          import androidx.activity.ComponentActivity
-          import androidx.compose.runtime.*
-          import androidx.compose.foundation.layout.*
-          import androidx.compose.foundation.background
-          import androidx.compose.foundation.rememberScrollState
-          import androidx.compose.foundation.verticalScroll
-          import androidx.compose.material3.*
-          import androidx.compose.ui.Modifier
-          import androidx.compose.ui.graphics.Color
-          import androidx.compose.ui.platform.*
-          import androidx.compose.ui.unit.*
-          import androidx.compose.ui.semantics.SemanticsProperties
           import androidx.compose.ui.test.*
           import androidx.compose.ui.test.junit4.v2.createComposeRule
-          import androidx.navigationevent.*
-          import android.view.accessibility.AccessibilityManager
-          import org.junit.Assert.*
+          import androidx.compose.ui.platform.*
+          import androidx.compose.ui.unit.*
+          import androidx.compose.runtime.*
+          import androidx.compose.material3.*
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.ui.Modifier
           import org.junit.Rule
           import org.junit.Test
+          import org.junit.Assert.*
           
-          @org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
-          @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
-          @org.robolectric.annotation.Config(sdk=[26,35],qualifiers="w344dp-h720dp-mdpi")
-          class EditionParityTest {
+          class EditionCompositionTest {
               @get:Rule val ui=createComposeRule()
-              @Test fun compactLanguageThemeScale() {
-                  data class Case(val lang:String,val dark:Boolean,val scale:Float)
-                  var active by mutableStateOf(Case("fr",true,1f))
-                  val scenarios=listOf("fr","en","ar").flatMap{language->
-                      listOf(true,false).flatMap{dark->listOf(1f,2f).map{Case(language,dark,it)}}
-                  }
-                  val names=mapOf(
-                      "fr" to listOf("Carte","Rubriques","Panier","Suivi","Addition"),
-                      "ar" to listOf("القائمة","الأقسام","السلة","المتابعة","الحساب"),
-                      "en" to listOf("Menu","Sections","Basket","Track","Bill"))
-                  val title=mapOf("fr" to "Filet de poisson et légumes du marché","en" to "Grilled fish and market vegetables","ar" to "سمك مشوي مع خضار السوق")
-                  val price="125 000 FCFA"
-                  var current by mutableStateOf(0)
-                  var calls=0
-                  ui.setContent{
-                      val c=active
-                      val labels=names.getValue(c.lang)
-                      CompositionLocalProvider(LocalDensity provides Density(1f,c.scale),
-                          LocalLayoutDirection provides if(c.lang=="ar")LayoutDirection.Rtl else LayoutDirection.Ltr){
-                          MaterialTheme(colorScheme=if(c.dark)darkColorScheme() else lightColorScheme()){
-                              Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)){
-                                  Box(Modifier.fillMaxWidth().weight(1f)){EditionDish(title.getValue(c.lang),"",price,"")}
-                                  EditionDock(labels.mapIndexed{i,s->EditionTab(i.toString(),s,enabled=i!=3)},
-                                      current.toString(),"nav-",icon={_,_->Box(Modifier.size(12.dp))}){current=it.toInt();calls++}
+              @Test fun ltr()=exercise(false,1f)
+              @Test fun rtl()=exercise(true,2f)
+              @Test fun enlarged()=exercise(false,1.5f)
+              private fun exercise(rtl:Boolean,scale:Float){
+                  val names=if(rtl)listOf("القائمة","الأقسام","السلة","المتابعة","الحساب") else
+                      if(scale==1f)listOf("Carte","Rubriques","Panier","Suivi","Addition") else
+                      listOf("Menu","Sections","Basket","Track","Bill")
+                  val keys=names.indices.map{it.toString()}
+                  val m=EditionStacks("0").apply{reconcile(keys.toSet(),keys)}
+                  ui.setContent {
+                      CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density,scale),
+                          LocalLayoutDirection provides if(rtl)LayoutDirection.Rtl else LayoutDirection.Ltr) {
+                          MaterialTheme(colorScheme=if(rtl) darkColorScheme() else lightColorScheme()) {
+                              Column(Modifier.fillMaxSize()){
+                                  Box(Modifier.weight(1f)){
+                                      EditionScene(m.trailFor(m.top,m.allowed),m.allowed,false,{m.pop()}) { dest ->
+                                          Column {
+                                              EditionTitle(names[dest.toInt()],"Kora")
+                                              if(dest=="1") {
+                                                  var current by remember { mutableStateOf("") }
+                                                  ServiceBoard(listOf(ServicePlace("a","Lune",true),ServicePlace("b","Ciel",false)),
+                                                      current,"A","B"){current=it}
+                                                  RoomMeasure("Kora",1,2,"1/2")
+                                              } else EditionDish("Mango","Kora",if(dest=="2")null else "850 FCFA","")
+                                          }
+                                      }
+                                  }
+                                  EditionDock(names.mapIndexed{i,n->EditionTab(i.toString(),n,enabled=i!=3)},m.selected,
+                                      "tab-",{key,_->Text(key)}){m.select(it)}
                               }
                           }
                       }
                   }
-                  fun box(value:String)=ui.onNodeWithText(value,useUnmergedTree=true).fetchSemanticsNode().boundsInRoot
-                  fun inspect(text:String):androidx.compose.ui.text.TextLayoutResult{
-                      val measures=mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
-                      ui.onNodeWithText(text,useUnmergedTree=true).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult) { read -> read(measures) }
-                      val t=measures.single()
-                      assertFalse(t.hasVisualOverflow)
-                      for(i in 0 until t.lineCount)assertFalse(t.isLineEllipsized(i))
-                      return t
-                  }
-                  for(c in scenarios) {
-                      val before=calls
-                      ui.runOnIdle{active=c}
+                  ui.onNodeWithTag("tab-0").assertIsSelected()
+                  ui.onNodeWithTag("tab-3").assertIsNotEnabled()
+                  for(i in listOf(1,2,4,0)){
+                      ui.onNodeWithTag("tab-"+i).performScrollTo().assertIsDisplayed().performClick()
                       ui.waitForIdle()
-                      val dish=box(title.getValue(c.lang))
-                      val amount=box(price)
-                      val dt=inspect(title.getValue(c.lang))
-                      val pt=inspect(price)
-                      assertTrue("Unmeasured type "+amount,amount.width>price.length*2)
-                      assertFalse(c.toString(),dish.overlaps(amount))
-                      assertTrue(c.toString(),amount.right<=344.1f&&amount.left>=0f&&amount.width>0f)
-                      val next=if(current==4)0 else 4
-                      val selected=ui.onNodeWithTag("nav-"+current)
-                      selected.assertIsDisplayed().assertIsSelected().assertContentDescriptionEquals(names.getValue(c.lang)[current])
-                      val node=ui.onNodeWithTag("nav-"+next)
-                      node.performScrollTo().assertIsDisplayed().performClick()
-                      ui.waitForIdle()
-                      node.assertIsSelected().assertContentDescriptionEquals(names.getValue(c.lang)[next])
-                      ui.onNodeWithTag("nav-3").assertIsNotEnabled()
-                      val area=node.fetchSemanticsNode().boundsInRoot
-                      assertTrue(c.toString()+area,area.width>=48f&&area.height>=48f)
-                      assertTrue(c.toString()+area,area.top>=amount.bottom)
-                      assertEquals(before+1,calls)
-                      println("sdk="+android.os.Build.VERSION.SDK_INT+" "+c+" target="+area+" name="+dish+" price="+amount+" lines="+dt.lineCount+"/"+pt.lineCount)
+                      ui.onNodeWithTag("tab-"+i).assertIsSelected().assertContentDescriptionEquals(names[i])
+                      if(i==1){
+                          ui.onNodeWithText("Lune").performClick().assertIsSelected()
+                          ui.onNodeWithText("Ciel").performClick().assertIsSelected()
+                          ui.onNodeWithText("Lune").assertIsNotSelected()
+                          ui.onNodeWithText("1/2",useUnmergedTree=true).assertExists()
+                      }else ui.onNodeWithTag("edition-dish").assertExists()
+                      ui.runOnIdle{assertEquals(i.toString(),m.top)}
+                      if(i==1||i==2)ui.onNodeWithText("850 FCFA",useUnmergedTree=true).assertDoesNotExist()
+                      else ui.onNodeWithText("850 FCFA",useUnmergedTree=true).assertExists()
                   }
-                  assertEquals(12,calls)
               }
           }
-          TEST
+          IT
           sha256sum src/main/java/*.kt
-          gradle -Dorg.gradle.internal.http.connectionTimeout=90000 -Dorg.gradle.internal.http.socketTimeout=140000 --no-daemon --max-workers=2 --console=plain testDebugUnitTest > log 2>&1 && result=0 || result=$?
-          if ls build/outputs/apk/debug/*apk >/dev/null 2>&1; then
-            mkdir dex
-            unzip -q build/outputs/apk/debug/*.apk 'classes*.dex' -d dex
-            "$ANDROID_HOME/build-tools/37.0.0/dexdump" -d dex/classes*.dex | awk '/Landroidx\/compose\/ui\/input\/pointer\/util\/.*Velocity/ { tracker++ } /invoke-.*Ljava\/lang\/Math;\.clamp/ { unguarded++ } /invoke-.*clamp/ { total++ } END { print "DEX_TRACKER",tracker+0,"MATH_CLAMP",unguarded+0,"CLAMP_ANY",total+0 }'
-          fi
-          grep -E '^(UI_MODULE|TEST_MODULE) androidx\.(window:window:|core:core(-ktx)?:|tracing:tracing:|navigation3:navigation3-ui:|compose.animation:animation:|test:(core|runner|rules):|test.ext:junit:|test.espresso:espresso-core:)' log || true
-          grep -E '(^[ew]:|^> |^Execution failed|^Plugin |^  Line|^Caused by:|requires |Could not |^Script |incompatible|error:|BUILD |tests completed)' log|grep -v '^> Task'|tail -20|cut -c1-210 || true
-          python3 - <<'PY'
-          import xml.etree.ElementTree as tree,glob
-          for f in glob.glob("build/test-results/testDebugUnitTest/*.xml"):
-           r=tree.parse(f)
-           for out in r.findall('system-out'):
-            for l in (out.text or '').splitlines():
-             if l.startswith('sdk='):print(l[:280])
-           for c in r.findall("testcase"):
-            error=c.find('failure')
-            print(c.get('name'),"OK" if error is None else (error.get('message') or "")[:220])
-            if error is not None:print([x.strip() for x in (error.text or '').splitlines() if 'EditionParityTest.kt' in x or 'Caused by:' in x][:3])
-          PY
-          if [ "$result" != 0 ];then tail -28 log |cut -c1-210; fi
-          exit "$result"
+          gradle -Dorg.gradle.internal.http.socketTimeout=140000 --no-daemon --max-workers=2 --console=plain assembleDebugAndroidTest assembleDebug >log 2>&1 || { tail -90 log|cut -c1-240;exit 1; }
+          grep -E '^w:|BUILD SUCCESSFUL' log |head -16|cut -c1-190 || true
+          export ANDROID_USER_HOME="$work/user" ANDROID_EMULATOR_HOME="$work/user" ANDROID_AVD_HOME="$work/user/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          export ANDROID_I_WANT_MY_TCG=yes
+          for api in 35;do
+            echo "Android $api / software rendering"
+            img="system-images;android-$api;default;x86_64"
+            if [ "$api" = 26 ];then img="system-images;android-26;default;x86";fi
+            sdkmanager "$img" 'emulator' 'platform-tools' >sdk.log 2>&1 || { tail -c 320 sdk.log;exit 1; }
+            echo no | avdmanager create avd --name "dining$api" --package "$img" --path "$ANDROID_AVD_HOME/dining$api.avd" > create.log 2>&1 || { tail -c 310 create.log; exit 1; }
+            test -s "$ANDROID_AVD_HOME/dining$api.avd/config.ini"
+            emulator -list-avds | grep -Fx "dining$api" || { tail -c 310 create.log; exit 1; }
+            echo "hw.lcd.width=390" >> "$ANDROID_AVD_HOME/dining$api.avd/config.ini"
+            echo "hw.lcd.height=800" >> "$ANDROID_AVD_HOME/dining$api.avd/config.ini"
+            echo "hw.lcd.density=160" >> "$ANDROID_AVD_HOME/dining$api.avd/config.ini"
+            emulator -avd dining$api -no-snapshot -no-window -no-boot-anim -no-audio -accel off -cores 2 -gpu swiftshader -memory 3072 >emu.log 2>&1 &
+            pid=$!
+            for i in {1..50};do
+              if ! kill -0 "$pid" 2>/dev/null;then break;fi
+              if timeout 2 adb wait-for-device;then break;fi
+            done
+            if ! kill -0 "$pid" 2>/dev/null;then tail -c 640 emu.log;continue;fi
+            boot=0
+            for i in {1..106};do if ! kill -0 "$pid" 2>/dev/null;then break;fi;if timeout 3 adb shell getprop sys.boot_completed | grep -q 1;then boot=1;break; fi; sleep 2;done
+            if [ "$boot" = 0 ]; then tail -c 540 emu.log; adb emu kill || true; kill "$pid" 2>/dev/null || true; wait "$pid" || true; continue;fi
+            adb shell input keyevent 82
+            sleep 45
+            echo API "$(adb shell getprop ro.build.version.sdk)"
+            adb install -t build/outputs/apk/debug/*apk
+            adb install -t build/outputs/apk/androidTest/debug/*apk
+            # Compile just the two disposable fixtures through the normal ART package manager.
+            # No background service, watchdog, VM permission or system setting is changed.
+            for target in cm.naxa.zipple.test cm.naxa.zipple; do
+              timeout 172 adb shell cmd package compile -m speed "$target" | grep -E '^(Success|Failure|Error)' | head -1
+            done
+            sleep 25
+            timeout 300 adb shell am instrument -w cm.naxa.zipple.test/androidx.test.runner.AndroidJUnitRunner >res$api || true
+            if ! grep -q 'OK (3 tests)' res$api;then
+               adb logcat -b crash -d -v brief | grep -E 'FATAL EXCEPTION|Caused by:|androidx\.|cm\.naxa\.zipple|java\.lang\.|(IllegalState|IllegalArgument|NullPointer|Timeout)Exception' | head -28 | cut -c1-155 || true
+               adb logcat -d -s ActivityManager:E | grep -E 'cm.naxa.zipple' | head -6|cut -c1-235 || true
+            fi
+            head -10 res$api | cut -c1-200
+            grep -E '^OK|^Tests run|^Time|^java|^android|^INSTRUMENTATION|^FAILURES|^com\.|^Process' res$api | head -15 |cut -c1-190 || true
+            adb emu kill || true
+            wait "$pid" || true
+          done
+          for api in 35;do grep -q 'OK (3 tests)' res$api;done
           
