@@ -1,4 +1,4 @@
-name: ZippLe UI • Dimensions et empreintes du pack culinaire sans données EXIF
+name: ZippLe UI • Compilation isolée des images libres du catalogue avec libvips
 on:
   push:
     branches: ['qa/zipple-ux-0101']
@@ -17,7 +17,8 @@ jobs:
           work=$(mktemp -d)
           trap 'rm -rf "$work"' EXIT
           cd "$work"
-          (convert -version || magick -version) |head -1
+          npm install --ignore-scripts --no-fund --no-audit --silent sharp@0.34.5
+          node -e 'let s=require("sharp");console.log(s.versions.sharp,s.versions.vips,s.versions.webp)'
           cat > prepare.py <<'PY'
           """Compile a locked set of Commons photos into the Android asset directory.
           This is an offline app resource. No address, credential or downloader is added to Android.
@@ -26,7 +27,6 @@ jobs:
           import json
           import os
           import re
-          import shutil
           import subprocess
           import sys
           import time
@@ -65,34 +65,31 @@ jobs:
           
           
           def pack(data):
-              kind = "jpeg" if data.startswith(b"\xff\xd8") else "png" if data.startswith(b"\x89PNG\r\n\x1a\n") else None
-              if not kind:
-                  raise ValueError("Content type")
-              # Limit decoding and discard camera metadata. No crop or upscaling.
-              tool = shutil.which("magick") or shutil.which("convert")
-              if not tool:
-                  raise RuntimeError("ImageMagick required")
-              def convert(input_data, src, args):
-                  return subprocess.run([tool, "-limit", "thread", "1", "-limit", "memory", "512MiB",
-                                         "-limit", "map", "768MiB", "-limit", "disk", "0", src + ":-"] + args,
-                                        input=input_data, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                        timeout=45, check=True).stdout
-              def measure(raw, fmt):
-                  w, h = map(int, convert(raw, fmt, ["-format", "%w %h", "info:"]).split())
-                  if w*h > 64000000:
-                      raise ValueError("Dimensions")
-                  return w,h
-              w,h = measure(data, kind)
-              if max(w,h)<1280 or min(w,h)<720:
+              # libvips is provided by the versioned Sharp build tool. No application dependency.
+              cmd = """
+              const sharp=require("sharp")
+              if (sharp.versions.sharp!=="0.34.5") throw Error("sharp 0.34.5 required")
+              const raw=require("node:fs").readFileSync(0)
+              const image=sharp(raw,{limitInputPixels:64000000,failOn:"error"})
+              image.metadata().then(async m=>{
+                if(!["jpeg","png"].includes(m.format)) throw Error("type")
+                if(Math.max(m.width,m.height)<1280||Math.min(m.width,m.height)<720) return
+                const {data,info}=await image.rotate().resize({width:1920,height:1920,
+                  fit:"inside",withoutEnlargement:true}).webp({quality:83,effort:5}).toBuffer({resolveWithObject:true})
+                const check=await sharp(data).metadata()
+                if(check.exif||check.iptc||check.xmp||check.icc||check.format!=="webp")throw Error("unexpected metadata")
+                if(Math.min(info.width,info.height)<720||data.length>1600000) return
+                process.stderr.write([m.width,m.height,info.width,info.height].join(" "))
+                process.stdout.write(data)
+              }).catch(()=>{process.exitCode=1})
+              """
+              result=subprocess.run(["node","-e",cmd],input=data,stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE,timeout=55,check=True)
+              out=result.stdout
+              if not out:
                   return None
-              out = convert(data, kind, ["-auto-orient", "-resize", "1920x1920>", "-colorspace", "sRGB",
-                                         "-strip", "-quality", "83", "-define", "webp:method=5", "webp:-"])
-              ow,oh = measure(out, "webp")
-              if not (1280<=max(ow,oh)<=1920 and min(ow,oh)>=720 and len(out)<=1600000):
-                  return None
-              if any(tag in out for tag in (b'EXIF', b'XMP ', b'ICCP')):
-                  raise ValueError("Embedded metadata")
-              return out, [w,h,len(data),digest(data),ow,oh,len(out),digest(out)]
+              w,h,ow,oh=map(int,result.stderr.split())
+              return out,[w,h,len(data),digest(data),ow,oh,len(out),digest(out)]
           
           
           def run(index,lock,directory):
@@ -145,6 +142,8 @@ jobs:
               except urllib.error.HTTPError as exc:
                   print("HTTP",key,exc.code,flush=True)
                   if exc.code in [401,403,429,451]:raise SystemExit(1)
-              except Exception as exc:print("REJECT",key,type(exc).__name__,flush=True)
+              except Exception as exc:
+                  print('REJECT',key,type(exc).__name__,flush=True)
+                  if isinstance(exc,subprocess.CalledProcessError): raise SystemExit(1)
               time.sleep(1.2)
           PY
