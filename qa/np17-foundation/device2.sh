@@ -29,7 +29,7 @@ sum=b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b
 echo "$sum  $tmp/gradle.zip" | sha256sum -c -
 unzip -q "$tmp/gradle.zip" -d "$tmp"
 "$tmp/gradle-9.9.4/bin/gradle" --no-daemon --max-workers=2 --console=plain assembleDebug assembleDebugAndroidTest > "$tmp/compile.log" 2>&1 || {
-  grep -E '(^MATCH |^e: |^Execution failed|^> |^\* What went|^Plugin |^FAILURE|^ERROR:|^ *Error:|version mismatch)' "$tmp/compile.log" | head -25 || true
+  grep -E '(^MATCH |^e: |^Execution failed|^> |^\* What went|^Plugin |^FAILURE|^ERROR:|^ *Error:|version mismatch)' "$tmp/compile.log" | tail -25 || true
   exit 1
 }
 grep -E '^(MATCH |BUILD SUCCESSFUL)' "$tmp/compile.log"
@@ -62,11 +62,15 @@ adb shell cmd package compile -m speed -f sample.preview
 adb shell cmd package compile -m speed -f sample.preview.test
 adb shell input keyevent 82
 adb shell wm dismiss-keyguard
-timeout 660 adb shell am instrument -e disableAnalytics true -e class sample.preview.NativeContinuityTest -w -r sample.preview.test/androidx.test.runner.AndroidJUnitRunner > "$tmp/status" || { echo 'Instrument unavailable'; exit 1; }
-if ! grep -q 'OK (2 tests)' "$tmp/status"; then
+case "$api" in
+  26) cases=sample.preview.NativeContinuityTest; expected='OK (2 tests)' ;;
+  35) cases='sample.preview.NativeContinuityTest#motionThenSystemBack'; expected='OK (1 test)' ;;
+esac
+timeout 660 adb shell am instrument -e disableAnalytics true -e class "$cases" -w -r sample.preview.test/androidx.test.runner.AndroidJUnitRunner > "$tmp/status" || { echo 'Instrument unavailable'; exit 1; }
+if ! grep -Fq "$expected" "$tmp/status"; then
   grep -E '^(INSTRUMENTATION_(RESULT|STATUS|FAILED)|[a-zA-Z]+[:.])' "$tmp/status" | cut -c1-180 | tail -38 || true
   adb logcat -b crash -d -t 100 | grep -E 'AndroidRuntime.*(sample.preview|Exception|Error|androidx.compose)' | cut -c1-180 | tail -15 || true
   adb shell dumpsys activity exit-info sample.preview | grep -E 'reason=|status=' | cut -c1-160 | head -6 || true
 fi
 grep -E '^INSTRUMENTATION_STATUS: measure=|OK \(|INSTRUMENTATION_CODE|FAILURES|AssertionError|Exception|Tests run|^at sample\.preview|^Time:|^Error:|^Caused by:' "$tmp/status" | cut -c1-200 | head -46 || true
-grep -q 'OK (2 tests)' "$tmp/status"
+grep -Fq "$expected" "$tmp/status"

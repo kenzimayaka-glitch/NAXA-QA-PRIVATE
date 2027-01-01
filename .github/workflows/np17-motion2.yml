@@ -9,12 +9,16 @@ jobs:
   isolated:
     if: github.repository == 'kenzimayaka-glitch/NAXA-QA-PRIVATE' && github.event.repository.private == false
     runs-on: ubuntu-24.04
-    timeout-minutes: 13
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [26,35]
+    timeout-minutes: 28
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           sparse-checkout: qa/np17-foundation
           persist-credentials: false
-      - name: Measure rendered plane, caption and motion preference
+      - name: Target only outstanding input and return cases on the focused activity
         working-directory: qa/np17-foundation
-        run: bash pixels.sh
+        run: bash device2.sh ${{ matrix.api }}

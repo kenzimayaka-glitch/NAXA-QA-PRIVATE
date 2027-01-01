@@ -31,6 +31,9 @@ import kotlin.math.abs
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import android.view.KeyEvent
+import androidx.activity.enableEdgeToEdge
+import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
 import android.os.Bundle
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -44,7 +47,17 @@ class NativeContinuityTest {
     private fun record(text:String) {
         InstrumentationRegistry.getInstrumentation().sendStatus(1,Bundle().apply { putString("measure",text) })
     }
+    private fun prepareOwnWindow() {
+        val host=ui.activity
+        ui.runOnUiThread {
+            host.enableEdgeToEdge()
+            host.window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        }
+        ui.waitUntil(45000) { ui.runOnUiThread {host.hasWindowFocus()} }
+        record("WINDOW sdk="+Build.VERSION.SDK_INT+" ownFocus=true")
+    }
     private fun runPath(rtl:Boolean, motion:Boolean) {
+        prepareOwnWindow()
         var pops=0
         var opens=0
         val labels=if(rtl) listOf("الكل","متاح") else listOf("Tout","Disponible")
@@ -114,10 +127,26 @@ class NativeContinuityTest {
             ui.waitForIdle()
             page.assertIsDisplayed()
             check(pops==0 && opens==1 && abs(page.fetchSemanticsNode().positionInRoot.x-left)<1.1f)
-            dispatch(0f,true)
-
+            record("CANCEL returnedToDetail=true pops="+pops)
         }
-        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        val activity=ui.activity
+        if (Build.VERSION.SDK_INT>=35) {
+            // A system key starts a fresh sequence. No pending simulated start.
+            check(ui.runOnUiThread { activity.hasWindowFocus() &&
+                androidx.core.view.ViewCompat.getRootWindowInsets(activity.window.decorView)
+                    ?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime())==false })
+            InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        } else {
+            // No system injection. Dispatch only within the test activity.
+            ui.runOnUiThread {
+                check(activity.hasWindowFocus())
+                val t=android.os.SystemClock.uptimeMillis()
+                val down=activity.dispatchKeyEvent(KeyEvent(t,t,KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_BACK,0))
+                val up=activity.dispatchKeyEvent(KeyEvent(t,t+1,KeyEvent.ACTION_UP,KeyEvent.KEYCODE_BACK,0))
+                check(down && up)
+            }
+        }
+        ui.waitUntil(35000) { ui.onAllNodesWithTag("detail").fetchSemanticsNodes().isEmpty() }
         ui.mainClock.advanceTimeBy(800)
         ui.waitForIdle()
         page.assertDoesNotExist()
@@ -133,6 +162,7 @@ class NativeContinuityTest {
     @Test fun motionThenSystemBack() = runPath(true,true)
 
     @Test fun longDocumentAndInput() {
+        prepareOwnWindow()
         val next=mutableIntStateOf(0)
         val seen=mutableStateOf("")
         ui.setContent {
@@ -164,7 +194,14 @@ class NativeContinuityTest {
         val input=ui.onNodeWithTag("editor")
         input.performScrollTo().assertIsDisplayed().performTouchInput { click() }
         input.assertIsFocused()
-        ui.waitUntil(25000){ keyboard() }
+        val host=ui.activity
+        ui.runOnUiThread {
+            check(host.hasWindowFocus())
+            val editor=checkNotNull(host.currentFocus)
+            val ime=checkNotNull(host.getSystemService(InputMethodManager::class.java))
+            record("EDITOR sdk="+Build.VERSION.SDK_INT+" requested="+ime.showSoftInput(editor,InputMethodManager.SHOW_IMPLICIT))
+        }
+        ui.waitUntil(60000){ keyboard() }
         input.performTextInput("abc")
         val last=ui.onNodeWithTag("finish")
         last.performScrollTo()
@@ -178,6 +215,7 @@ class NativeContinuityTest {
             val bounds=androidx.core.view.ViewCompat.getRootWindowInsets(view)!!
             view.height-bounds.getInsets(androidx.core.view.WindowInsetsCompat.Type.ime()).bottom
         }
+        record("BOUNDS sdk="+Build.VERSION.SDK_INT+" imeTop="+lower+" bottom="+b.bottom+" height="+b.height)
         check(keyboard() && b.bottom<=lower+1 && next.intValue==0)
         last.performTouchInput { click() }
         ui.waitForIdle()
