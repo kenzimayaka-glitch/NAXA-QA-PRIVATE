@@ -1,0 +1,34 @@
+name: NP17 Android preview compatibility
+on:
+  push:
+    branches: ['qa/np17-foundation-0101']
+    paths: ['qa/np17-foundation/**', '.github/workflows/np17-foundation.yml']
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    if: github.repository == 'kenzimayaka-glitch/NAXA-QA-PRIVATE' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          sparse-checkout: qa/np17-foundation
+          persist-credentials: false
+      - name: Resolve preview graph on an isolated sample
+        working-directory: qa/np17-foundation
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          python3 -u versions.py
+          sdkmanager --list | grep -E 'platforms;android-37|build-tools;37' | head -25 || true
+          sdkmanager "platforms;android-37.2" > "$RUNNER_TEMP/sdk" 2>&1 || tail -5 "$RUNNER_TEMP/sdk"
+          ls -1 "$ANDROID_HOME/platforms"
+          test -d "$ANDROID_HOME/platforms/android-37.2"
+          url=https://services.gradle.org/distributions/gradle-9.9.4-bin.zip
+          curl -fsSL "$url" -o "$RUNNER_TEMP/tool.zip"
+          echo "$(curl -fsSL "$url.sha256")  $RUNNER_TEMP/tool.zip" | tee /dev/stderr | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/tool.zip" -d "$RUNNER_TEMP"
+          "$RUNNER_TEMP/gradle-9.9.4/bin/gradle" --no-daemon --no-build-cache --max-workers=2 --console=plain versions assembleRelease
+          sha256sum build/outputs/apk/release/*.apk
