@@ -1,4 +1,4 @@
-name: ZippLe UI • Croisement trilingue à 344 dp, thèmes et échelles indépendants
+name: ZippLe UI • Mesure native des lignes de nom et de prix à 344 dp
 on:
   push:
     branches: ['qa/zipple-ux-0101']
@@ -543,6 +543,7 @@ jobs:
           import org.junit.Test
           
           @org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
+          @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
           @org.robolectric.annotation.Config(sdk=[26,35],qualifiers="w344dp-h720dp-mdpi")
           class EditionParityTest {
               @get:Rule val ui=createComposeRule()
@@ -575,12 +576,23 @@ jobs:
                       }
                   }
                   fun box(value:String)=ui.onNodeWithText(value,useUnmergedTree=true).fetchSemanticsNode().boundsInRoot
+                  fun inspect(text:String):androidx.compose.ui.text.TextLayoutResult{
+                      val measures=mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+                      ui.onNodeWithText(text,useUnmergedTree=true).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult) { read -> read(measures) }
+                      val t=measures.single()
+                      assertFalse(t.hasVisualOverflow)
+                      for(i in 0 until t.lineCount)assertFalse(t.isLineEllipsized(i))
+                      return t
+                  }
                   for(c in scenarios) {
                       val before=calls
                       ui.runOnIdle{active=c}
                       ui.waitForIdle()
                       val dish=box(title.getValue(c.lang))
                       val amount=box(price)
+                      val dt=inspect(title.getValue(c.lang))
+                      val pt=inspect(price)
+                      assertTrue("Unmeasured type "+amount,amount.width>price.length*2)
                       assertFalse(c.toString(),dish.overlaps(amount))
                       assertTrue(c.toString(),amount.right<=344.1f&&amount.left>=0f&&amount.width>0f)
                       val next=if(current==4)0 else 4
@@ -595,7 +607,7 @@ jobs:
                       assertTrue(c.toString()+area,area.width>=48f&&area.height>=48f)
                       assertTrue(c.toString()+area,area.top>=amount.bottom)
                       assertEquals(before+1,calls)
-                      println("sdk="+android.os.Build.VERSION.SDK_INT+" "+c+" target="+area+" name="+dish+" price="+amount)
+                      println("sdk="+android.os.Build.VERSION.SDK_INT+" "+c+" target="+area+" name="+dish+" price="+amount+" lines="+dt.lineCount+"/"+pt.lineCount)
                   }
                   assertEquals(12,calls)
               }
