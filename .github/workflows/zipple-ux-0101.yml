@@ -1,4 +1,4 @@
-name: ZippLe UI • Résultats nominatifs API 35 avec fenêtre adaptée à l’émulation CPU
+name: ZippLe UI • API 26, scène interactive et dépendances identiques au témoin 35
 on:
   push:
     branches: ['qa/zipple-ux-0101']
@@ -8,7 +8,7 @@ jobs:
   ui:
     if: github.repository == 'kenzimayaka-glitch/NAXA-QA-PRIVATE' && github.event.repository.private == false
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 28
     steps:
       - name: Isolated native UI verification
         shell: bash
@@ -544,7 +544,7 @@ jobs:
           mkdir -p "$ANDROID_AVD_HOME"
           export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
           export ANDROID_I_WANT_MY_TCG=yes
-          for api in 35;do
+          for api in 26;do
             echo "Android $api / software rendering"
             img="system-images;android-$api;default;x86_64"
             if [ "$api" = 26 ];then img="system-images;android-26;default;x86";fi
@@ -555,7 +555,7 @@ jobs:
             echo "hw.lcd.width=390" >> "$ANDROID_AVD_HOME/dining$api.avd/config.ini"
             echo "hw.lcd.height=800" >> "$ANDROID_AVD_HOME/dining$api.avd/config.ini"
             echo "hw.lcd.density=160" >> "$ANDROID_AVD_HOME/dining$api.avd/config.ini"
-            emulator -avd dining$api -no-snapshot -no-window -no-boot-anim -no-audio -accel off -cores 2 -gpu swiftshader -memory 3072 >emu.log 2>&1 &
+            emulator -avd dining$api -no-snapshot -no-window -no-boot-anim -no-audio -accel off -cores 1 -gpu swiftshader -memory 2048 >emu.log 2>&1 &
             pid=$!
             for i in {1..50};do
               if ! kill -0 "$pid" 2>/dev/null;then break;fi
@@ -570,11 +570,6 @@ jobs:
             echo API "$(adb shell getprop ro.build.version.sdk)"
             adb install -t build/outputs/apk/debug/*apk
             adb install -t build/outputs/apk/androidTest/debug/*apk
-            # Compile just the two disposable fixtures through the normal ART package manager.
-            # No background service, watchdog, VM permission or system setting is changed.
-            for target in cm.naxa.zipple.test cm.naxa.zipple; do
-              timeout 172 adb shell cmd package compile -m speed "$target" | grep -E '^(Success|Failure|Error)' | head -1
-            done
             sleep 25
             echo "Begin instrumentation $(date -u +%FT%TZ)"
             timeout 1100 adb shell am instrument -w -r cm.naxa.zipple.test/androidx.test.runner.AndroidJUnitRunner >res$api && code=0 || code=$?
@@ -591,7 +586,7 @@ jobs:
           done
           python3 - <<'PY'
           import re
-          report=open("res35").read().replace("\r","")
+          report=open("res26").read().replace("\r","")
           passed=[]
           test=None
           for line in report.splitlines():
@@ -599,7 +594,7 @@ jobs:
            if line.strip()=="INSTRUMENTATION_STATUS_CODE: 0" and test:passed.append(test)
           assert sorted(passed)==["enlarged","ltr","rtl"],("validated",passed)
           assert re.search(r"^INSTRUMENTATION_CODE: -1$",report,re.M) and "FAILURES" not in report
-          print("API35 VERIFIED",sorted(passed))
+          print("API26 VERIFIED",sorted(passed))
           PY
           test "$code" = 0
           
