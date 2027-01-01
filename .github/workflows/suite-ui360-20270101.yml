@@ -10,45 +10,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 14
     steps:
-      - name: Public Android dependency inventory
-        run: |
-          set -eu
-          echo JAVA_HOME="$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
-          cd "$RUNNER_TEMP"
-          python3 - <<'PY'
-          import urllib.request as u, xml.etree.ElementTree as e, concurrent.futures as f, json, re
-          deps="""androidx.compose:compose-bom-alpha:2026.12.01
-          com.android.tools.build:gradle:9.7.0-alpha03
-          androidx.room:room-compiler:2.8.5
-          org.jetbrains.kotlinx:kotlinx-serialization-core:1.13.0
-          org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0"""
-          deps=deps.splitlines()
-          def check(dep):
-              g,a,v=dep.split(':')
-              root='https://repo.maven.apache.org/maven2/' if g.startswith('org.') else 'https://dl.google.com/dl/android/maven2/'
-              path=root+g.replace('.','/')+'/'+a+'/'
-              try:
-                  doc=e.fromstring(u.urlopen(path+'maven-metadata.xml',timeout=20).read())
-                  latest=doc.findtext('versioning/latest')
-                  if not re.fullmatch('[0-9a-z.A-Z_-]+',latest or ''): latest='unknown'
-                  if not any(x.text==v for x in doc.findall('versioning/versions/version')): return dep,latest,'missing'
-                  assert u.urlopen(path+v+'/'+a+'-'+v+'.pom',timeout=20).status==200
-                  return dep,latest,'ok'
-              except Exception as ex: return dep,'unknown',type(ex).__name__
-          with f.ThreadPoolExecutor(5) as pool: results=list(pool.map(check,deps))
-          for row in results: print('POM',*row)
-          meta=e.fromstring(u.urlopen('https://repo.maven.apache.org/maven2/com/google/devtools/ksp/symbol-processing-gradle-plugin/maven-metadata.xml').read())
-          version=meta.findtext('versioning/release')
-          assert re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+',version)
-          print('KSP version',version)
-          open('ksp-version','w').write(version)
-          print('Gradle stable',json.load(u.urlopen('https://services.gradle.org/versions/current'))['version'])
-          if any(x[2]!='ok' for x in results): raise SystemExit('Dependency unavailable')
-          PY
       - name: Compile synthetic graph only
         run: |
           set -eu
           cd "$RUNNER_TEMP"
+          export JAVA_HOME="$JAVA_HOME_17_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.2'
           test -d "$ANDROID_HOME/platforms/android-37.2"
@@ -66,7 +32,7 @@ jobs:
           cat > build.gradle.kts <<'EOF'
           plugins {
               id("com.android.library") version "9.7.0-alpha03"
-              id("com.google.devtools.ksp") version "KSP_PIN"
+              id("com.google.devtools.ksp") version "2.3.16"
               id("org.jetbrains.kotlin.plugin.compose") version "2.5.20-Beta1"
               id("org.jetbrains.kotlin.plugin.serialization") version "2.5.20-Beta1"
           }
@@ -74,10 +40,20 @@ jobs:
               namespace="org.example.preview"
               compileSdk { version = release(37) { minorApiLevel = 2 } }
               defaultConfig { minSdk=26 }
+              testOptions { unitTests.isIncludeAndroidResources=true }
               buildFeatures { compose=true }
           }
           kotlin { jvmToolchain(17) }
+          tasks.withType<Test>().configureEach {
+              maxHeapSize="3g"
+              systemProperty("robolectric.dependency.repo.url","https://repo.maven.apache.org/maven2/")
+              testLogging { events("passed","failed","skipped") }
+          }
           dependencies {
+              testImplementation("org.robolectric:robolectric:4.16.1")
+              testImplementation("androidx.compose.ui:ui-test-junit4:1.14.0-alpha03")
+              debugImplementation("androidx.compose.ui:ui-test-manifest:1.14.0-alpha03")
+              testImplementation("junit:junit:4.13.2")
               implementation("org.jetbrains.kotlinx:kotlinx-serialization-core:1.13.0")
               implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
               implementation("androidx.room:room-runtime:2.8.5")
@@ -90,28 +66,296 @@ jobs:
               implementation("androidx.activity:activity-compose:1.14.0-alpha03")
           }
           EOF
-          sed -i "s/KSP_PIN/$(cat ../ksp-version)/" build.gradle.kts
           echo '<manifest/>' > src/main/AndroidManifest.xml
           echo 'android.useAndroidX=true' > gradle.properties
-          cat > src/main/java/Preview.kt <<'EOF'
-          package org.example.preview
-          import androidx.navigation3.runtime.*
-          import androidx.navigation3.ui.NavDisplay
-          import androidx.compose.runtime.Composable
-          import androidx.compose.material3.Text
+          mkdir -p src/test/java
+          cat > src/main/java/SuiteAtlas.kt <<'EOF'
+          package cm.naxa.naxahotel
+          
+          import androidx.compose.animation.core.animateFloatAsState
+          import androidx.compose.animation.core.tween
+          import androidx.compose.foundation.*
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.foundation.selection.selectable
+          import androidx.compose.foundation.selection.selectableGroup
+          import androidx.compose.foundation.shape.RoundedCornerShape
+          import androidx.compose.material3.*
+          import androidx.compose.runtime.*
+          import androidx.compose.runtime.saveable.rememberSaveable
+          import androidx.compose.ui.*
+          import androidx.compose.ui.graphics.*
+          import androidx.compose.ui.layout.ContentScale
+          import androidx.compose.ui.platform.*
+          import androidx.compose.ui.res.painterResource
+          import androidx.compose.ui.semantics.*
+          import androidx.compose.ui.text.font.*
+          import androidx.compose.ui.unit.*
+          import androidx.navigation3.runtime.NavKey
           import kotlinx.serialization.Serializable
-          import androidx.room.*
-          @Entity data class UnitRow(@PrimaryKey val id:Long)
-          @Dao interface Units { @Query("SELECT * FROM UnitRow") suspend fun all():List<UnitRow> }
-          @Database(entities=[UnitRow::class],version=1,exportSchema=false) abstract class Sample:RoomDatabase(){ abstract fun units(): Units }
-          @Serializable enum class Lobby:NavKey { HOME, DESK }
-          @Serializable data class Tab(val key:String,val expanded:Boolean=false):NavKey
-          @Composable fun Preview() {
-              val stack = rememberNavBackStack(Lobby.HOME)
-              NavDisplay(backStack=stack, onBack={ if(stack.size>1) stack.removeAt(stack.lastIndex) },
-                  entryProvider={ key -> NavEntry(key){ Text(key.toString()) } })
-              val tab = rememberNavBackStack(Tab("one"))
-              NavDisplay(backStack=tab, onBack={}, entryProvider=entryProvider { entry<Tab> { Text(it.key) } })
+          import java.time.LocalDate
+          import java.time.format.DateTimeFormatter
+          import java.text.NumberFormat
+          import java.util.Locale
+          
+          // No session, property, guest, booking or account data is serialized.
+          @Serializable internal enum class EntryPlace: NavKey { HOME, STAFF, PRACTICE, CONNECTED }
+          @Serializable internal data class WorkPlace(val area:String,val detail:Boolean=false):NavKey
+          
+          internal val hotelShapes=Shapes(
+              extraSmall=RoundedCornerShape(4.dp),small=RoundedCornerShape(6.dp),
+              medium=RoundedCornerShape(10.dp),large=RoundedCornerShape(14.dp),extraLarge=RoundedCornerShape(20.dp)
+          )
+          
+          @Composable internal fun hotelType():Typography {
+              val rtl=LocalLayoutDirection.current==LayoutDirection.Rtl
+              return remember(rtl){
+                  val base=Typography()
+                  val face=if(rtl)FontFamily.SansSerif else FontFamily.Serif
+                  Typography(
+                      headlineLarge=base.headlineLarge.copy(fontFamily=face,fontSize=35.sp,lineHeight=44.sp),
+                      headlineMedium=base.headlineMedium.copy(fontFamily=face,fontSize=29.sp,lineHeight=38.sp),
+                      headlineSmall=base.headlineSmall.copy(fontFamily=face,fontSize=25.sp,lineHeight=34.sp),
+                      titleLarge=base.titleLarge.copy(fontWeight=FontWeight.SemiBold,lineHeight=31.sp),
+                      titleMedium=base.titleMedium.copy(fontWeight=FontWeight.SemiBold,lineHeight=24.sp),
+                      bodyLarge=base.bodyLarge.copy(lineHeight=25.sp),
+                      labelLarge=base.labelLarge.copy(fontWeight=FontWeight.SemiBold,lineHeight=21.sp)
+                  )
+              }
+          }
+          
+          @Composable internal fun motionAllowed():Boolean {
+              val manager=LocalAccessibilityManager.current
+              return android.animation.ValueAnimator.areAnimatorsEnabled() && manager?.isTouchExplorationEnabled!=true
+          }
+          
+          // A property panorama carries only a title and context. It is never evidence of a room.
+          @Composable internal fun DeskPanorama(title:String,topic:String,image:Int,tag:String) {
+              val bg=MaterialTheme.colorScheme.background
+              val ink=MaterialTheme.colorScheme.onBackground
+              BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min=184.dp).testTag(tag)
+                  .semantics(mergeDescendants=true){heading()}){
+                  Image(painterResource(image),null,Modifier.matchParentSize(),contentScale=ContentScale.Crop)
+                  Box(Modifier.matchParentSize().background(Brush.verticalGradient(
+                      0f to Color.Transparent,.22f to bg.copy(alpha=.18f),.58f to bg.copy(alpha=.96f),1f to bg)))
+                  Column(Modifier.align(Alignment.BottomStart).padding(top=98.dp)
+                      .fillMaxWidth().background(Brush.verticalGradient(listOf(bg.copy(alpha=.85f),bg)))
+                      .padding(start=20.dp,end=20.dp,top=12.dp,bottom=6.dp)){
+                      Text(topic,color=ink,style=MaterialTheme.typography.labelLarge)
+                      Text(title,color=ink,style=if(maxWidth<350.dp || LocalDensity.current.fontScale>1.4f)
+                          MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineLarge)
+                  }
+              }
+          }
+          
+          // A large mode of the same control, not an additional destination.
+          @Composable internal fun DeskSections(areas:List<SuiteArea>,current:SuiteArea,labels:SuiteLabels,select:(SuiteArea)->Unit) {
+              val active=MaterialTheme.colorScheme.primary
+              val ink=MaterialTheme.colorScheme.onSurface
+              val move=motionAllowed()
+              Row(Modifier.fillMaxWidth().selectableGroup().horizontalScroll(rememberScrollState()).padding(horizontal=12.dp)){
+                  areas.forEach { area->
+                      val picked=current==area
+                      val marker by animateFloatAsState(if(picked)1f else 0f,tween(if(move)170 else 0),label="focus")
+                      Column(Modifier.testTag("suite-"+area.name)
+                          .selectable(picked,role=Role.Tab){select(area)}
+                          .width(IntrinsicSize.Max).heightIn(min=52.dp).padding(horizontal=10.dp),
+                          verticalArrangement=Arrangement.Center) {
+                          Text(labels(area.title),style=MaterialTheme.typography.titleMedium,color=ink,
+                              modifier=Modifier.padding(vertical=10.dp))
+                          Box(Modifier.fillMaxWidth().height(3.dp).graphicsLayer{scaleX=marker}.background(active))
+                      }
+                  }
+              }
+          }
+          
+          @Composable internal fun HotelMovements(arrivals:@Composable ()->Unit,departures:@Composable ()->Unit){
+              BoxWithConstraints(Modifier.fillMaxWidth()){
+                  if(maxWidth.value/LocalDensity.current.fontScale>=332f){
+                      Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(16.dp)){
+                          Column(Modifier.weight(1f)){arrivals()}
+                          Column(Modifier.weight(1f)){departures()}
+                      }
+                  }else Column(verticalArrangement=Arrangement.spacedBy(12.dp)){arrivals(); departures()}
+              }
+          }
+          
+          // Select a night in context without changing the stay or claiming a vacant room.
+          @Composable internal fun NightPlan(first:LocalDate,nights:List<Int>,inventory:Int,offset:Int,moveTo:(Int)->Unit){
+              if(inventory<=0 || nights.size!=30 || nights.any{it !in 0..inventory})return
+              val locale=Locale.forLanguageTag(suiteLanguage)
+              val date=remember(locale){DateTimeFormatter.ofPattern("EEEE d MMMM uuuu",locale)}
+              val small=remember(locale){DateTimeFormatter.ofPattern("d MMM",locale)}
+              val count=remember(locale){NumberFormat.getIntegerInstance(locale)}
+              val ink=MaterialTheme.colorScheme.onSurface
+              val action=MaterialTheme.colorScheme.primary
+              val rtl=LocalLayoutDirection.current==LayoutDirection.Rtl
+              val animate=motionAllowed()
+              var pick by rememberSaveable(first.toEpochDay()){mutableIntStateOf(offset)}
+              val active=pick.takeIf{it in offset until offset+5} ?: offset
+              fun label(i:Int)=first.plusDays(i.toLong()).format(date)+" · "+
+                  t("Chambres engagées","Booked rooms","الغرف المحجوزة")+" "+count.format(nights[i])+" / "+count.format(inventory)
+              val start=first.plusDays(offset.toLong()).format(small)
+              val end=first.plusDays(offset+4L).format(small)
+              Text("$start – $end",style=MaterialTheme.typography.titleLarge,modifier=Modifier.semantics{heading()})
+              BoxWithConstraints(Modifier.fillMaxWidth()){
+                  val cols=if(maxWidth.value / LocalDensity.current.fontScale>=520f)10 else 5
+                  if(maxWidth.value/cols>=48f && LocalDensity.current.fontScale<1.55f){
+                      Column(Modifier.selectableGroup().testTag("night-map"),verticalArrangement=Arrangement.spacedBy(5.dp)){
+                          for(row in 0 until 30/cols) Row(Modifier.fillMaxWidth()){
+                              repeat(cols){ col->
+                                  val i=row*cols+col
+                                  val selected=i==active
+                                  val spoken=label(i)
+                                  val share=nights[i].toFloat()/inventory
+                                  val focus by animateFloatAsState(if(selected)1f else 0f,tween(if(animate)150 else 0),label="night")
+                                  Column(Modifier.weight(1f).heightIn(min=54.dp).testTag("night-$i")
+                                      .selectable(selected,role=Role.RadioButton){
+                                          val page=i/5*5
+                                          pick=i
+                                          if(page!=offset)moveTo(i)
+                                      }.semantics{contentDescription=spoken}.padding(horizontal=3.dp,vertical=4.dp),
+                                      horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
+                                      Text(count.format(first.plusDays(i.toLong()).dayOfMonth),color=ink,
+                                          style=MaterialTheme.typography.titleMedium,modifier=Modifier.clearAndSetSemantics{})
+                                      Canvas(Modifier.fillMaxWidth().height(12.dp)){
+                                          drawRect(ink.copy(alpha=.12f))
+                                          val w=size.width*share
+                                          drawRect(action,androidx.compose.ui.geometry.Offset(if(rtl)size.width-w else 0f,0f),
+                                              androidx.compose.ui.geometry.Size(w,size.height))
+                                      }
+                                      Spacer(Modifier.padding(top=3.dp).fillMaxWidth().height(3.dp)
+                                          .graphicsLayer{scaleX=focus}.background(ink))
+                                  }
+                              }
+                          }
+                      }
+                  }
+              }
+              Text(label(active),style=MaterialTheme.typography.titleMedium,
+                  modifier=Modifier.testTag("night-reading").semantics{liveRegion=LiveRegionMode.Polite})
+          }
+          
+          @Composable internal fun LedgerEntry(modifier:Modifier=Modifier,content:@Composable ColumnScope.()->Unit){
+              Column(modifier.fillMaxWidth()){
+                  HorizontalDivider()
+                  content()
+              }
+          }
+          
+          @Composable internal fun LedgerAction(
+              onClick:()->Unit,modifier:Modifier=Modifier,enabled:Boolean=true,content:@Composable ColumnScope.()->Unit
+          ){
+              Surface(onClick=onClick,enabled=enabled,modifier=modifier.fillMaxWidth().heightIn(min=52.dp),
+                  color=MaterialTheme.colorScheme.background){
+                  Column(Modifier.fillMaxWidth()){
+                      HorizontalDivider()
+                      content()
+                  }
+              }
           }
           EOF
-          ../gradle-9.9.4/bin/gradle --no-daemon assembleRelease dependencyInsight --configuration releaseCompileClasspath --dependency compose.animation:animation-android
+          test "$(git hash-object src/main/java/SuiteAtlas.kt)" = "c37516613425a6020d1e3117a98c7edc71cc722e"
+          cat > src/main/java/Synthetic.kt <<'EOF'
+          package cm.naxa.naxahotel
+          internal enum class SuiteArea(val title:String){A("One"),B("Two"),C("Three"),D("Four")}
+          internal class SuiteLabels { operator fun invoke(key:String)=key }
+          internal var suiteLanguage="fr"
+          internal fun t(fr:String,en:String,ar:String)=when(suiteLanguage){"ar"->ar;"en"->en;else->fr}
+          EOF
+          cat > src/test/java/DeskPreviewTest.kt <<'EOF'
+          package cm.naxa.naxahotel
+          
+          import androidx.compose.runtime.*
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.foundation.rememberScrollState
+          import androidx.compose.foundation.verticalScroll
+          import androidx.compose.material3.*
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.test.*
+          import androidx.compose.ui.test.junit4.createComposeRule
+          import androidx.compose.ui.unit.*
+          import androidx.compose.ui.platform.*
+          import androidx.navigation3.runtime.*
+          import androidx.navigation3.ui.NavDisplay
+          import org.junit.*
+          import org.junit.runner.RunWith
+          import org.robolectric.RobolectricTestRunner
+          import org.robolectric.annotation.Config
+          import java.time.LocalDate
+          
+          @RunWith(RobolectricTestRunner::class)
+          @Config(sdk=[26,35],qualifiers="w390dp-h820dp")
+          class DeskPreviewTest {
+              @get:Rule val compose=createComposeRule()
+              private val today=LocalDate.of(2027,1,30)
+              private val rooms=List(30){it%4}
+          
+              @Test fun changeWindow(){
+                  var offset by mutableIntStateOf(0)
+                  compose.setContent {
+                      MaterialTheme(shapes=hotelShapes,typography=hotelType()){
+                          Column {
+                              NightPlan(today,rooms,3,offset){offset=it/5*5}
+                          }
+                      }
+                  }
+                  for(n in listOf(29,6,0)){
+                      compose.onNodeWithTag("night-"+n).performClick()
+                      compose.onNodeWithTag("night-"+n).assertIsSelected()
+                      compose.runOnIdle{Assert.assertEquals(n/5*5,offset)}
+                  }
+              }
+              @Test fun rejectsUnusableInventory(){
+                  compose.setContent { Column{
+                      NightPlan(today,rooms,2,0){}
+                      NightPlan(today,rooms,0,0){}
+                      NightPlan(today,rooms.dropLast(1),3,0){}
+                  } }
+                  compose.onNodeWithTag("night-reading").assertDoesNotExist()
+                  compose.onNodeWithTag("night-map").assertDoesNotExist()
+              }
+              @Test fun rtlLargeText(){
+                  suiteLanguage="ar"
+                  try{
+                      compose.setContent {
+                          CompositionLocalProvider(LocalDensity provides Density(1f,2f),LocalLayoutDirection provides LayoutDirection.Rtl){
+                              MaterialTheme(colorScheme=darkColorScheme(),typography=hotelType(),shapes=hotelShapes) {
+                                  Column(Modifier.width(330.dp).verticalScroll(rememberScrollState())) {
+                                      NightPlan(today,rooms,3,0){}
+                                      HotelMovements({Text("وصول")},{Text("مغادرة")})
+                                  }
+                              }
+                          }
+                      }
+                      compose.onNodeWithTag("night-map").assertDoesNotExist()
+                      compose.onNodeWithTag("night-reading").assertTextContains("الغرف المحجوزة",substring=true)
+                      compose.onNodeWithText("مغادرة").performScrollTo().assertIsDisplayed()
+                  }finally{suiteLanguage="fr"}
+              }
+              @Test fun limitedTabs(){
+                  var current by mutableStateOf(SuiteArea.A)
+                  compose.setContent {
+                      DeskSections(listOf(SuiteArea.A,SuiteArea.B),current,SuiteLabels()){current=it}
+                  }
+                  compose.onNodeWithTag("suite-B").performClick().assertIsSelected()
+                  compose.onNodeWithTag("suite-A").assertIsNotSelected()
+                  compose.onNodeWithTag("suite-C").assertDoesNotExist()
+                  compose.onNodeWithTag("suite-D").assertDoesNotExist()
+              }
+              @Test fun stackRestoration(){
+                  val restoration=StateRestorationTester(compose)
+                  lateinit var stack:NavBackStack<NavKey>
+                  restoration.setContent {
+                      stack=rememberNavBackStack(EntryPlace.HOME)
+                      NavDisplay(backStack=stack,onBack={if(stack.size>1)stack.removeAt(stack.lastIndex)},
+                          entryProvider={ route->NavEntry(route){Text(route.toString())} })
+                  }
+                  compose.runOnIdle{stack.add(EntryPlace.STAFF);stack.add(WorkPlace("A",true))}
+                  compose.waitForIdle()
+                  restoration.emulateSavedInstanceStateRestore()
+                  compose.runOnIdle{Assert.assertEquals(WorkPlace("A",true),stack.last());stack.removeAt(stack.lastIndex)}
+                  compose.onNodeWithText("STAFF").assertIsDisplayed()
+              }
+          }
+          EOF
+          ../gradle-9.9.4/bin/gradle --no-daemon testDebugUnitTest
