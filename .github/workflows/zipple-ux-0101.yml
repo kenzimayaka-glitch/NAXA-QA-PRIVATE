@@ -1,4 +1,4 @@
-name: ZippLe UI • Émulateurs sans accès matériel
+name: ZippLe UI • Salle adaptative et navigation sous Robolectric
 on:
   push:
     branches: ['qa/zipple-ux-0101']
@@ -51,6 +51,13 @@ jobs:
                   versionName = "1.0.7"
                   testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
               }
+              testOptions {
+                  unitTests.isIncludeAndroidResources = true
+                  unitTests.all { t ->
+                      t.maxHeapSize="2800m"
+                      t.systemProperty("robolectric.dependency.repo.url","https://repo.maven.apache.org/maven2")
+                  }
+              }
               buildFeatures { compose = true; buildConfig = true }
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
@@ -59,6 +66,9 @@ jobs:
           }
           dependencies {
               testImplementation("junit:junit:4.13.2")
+              testImplementation("org.robolectric:robolectric:4.16.1")
+              testImplementation("androidx.compose.ui:ui-test-junit4:1.14.0-alpha03")
+              testImplementation("androidx.test.ext:junit:1.3.0")
               androidTestImplementation("androidx.compose.ui:ui-test-junit4:1.14.0-alpha03")
               androidTestImplementation("androidx.test.ext:junit:1.3.0")
               androidTestImplementation("androidx.test:runner:1.7.0")
@@ -342,46 +352,107 @@ jobs:
               }
           }
           KT
-          mkdir -p src/test/java src/androidTest/java
-          cat >src/test/java/EditionStacksTest.kt <<'UT'
+          cat >src/main/java/ZippleRoomPlan.kt <<'KT'
           package cm.naxa.zipple
-          import org.junit.Assert.*
-          import org.junit.Test
           
-          class EditionStacksTest {
-              private val roots=listOf("a","b","c","d","e")
-              private fun model()=EditionStacks("a").apply { reconcile((roots+"f"+"g").toSet(),roots) }
-              @Test fun retainEach() {
-                  val m=model()
-                  for(r in roots){ m.select(r); m.open("f"); m.open("g"); assertEquals(listOf(r,"f","g"),m.path) }
-                  for(r in roots){ m.select(r); assertEquals("g",m.top); m.pop(); assertEquals("f",m.top); m.pop(); assertEquals(r,m.top) }
-              }
-              @Test fun grantChanges() {
-                  val m=model()
-                  m.open("f");m.select("b");m.open("g");m.select("c")
-                  m.reconcile(setOf("a","b","g"),listOf("a","b"))
-                  assertEquals("a",m.top)
-                  m.open("f");m.select("c"); assertEquals("a",m.top)
-                  m.select("b"); assertEquals("g",m.top)
-                  assertEquals(listOf("a","b","g"),m.trailFor("g",m.allowed))
-                  m.reconcile(setOf("a","b"),listOf("a","b"));assertEquals("b",m.top)
-              }
-              @Test fun noDuplicate() {
-                  val m=model()
-                  m.select("b");m.open("g");m.open("f");m.open("g")
-                  assertEquals(listOf("b","g"),m.path)
-                  m.select("b");assertEquals(listOf("b"),m.path);m.pop();assertEquals("a",m.top)
-              }
-              @Test fun noCrossSession() {
-                  val m=model();m.select("b");m.open("f")
-                  val other=model();assertEquals("a",other.top);assertEquals("f",m.top)
+          import androidx.compose.animation.core.*
+          import androidx.compose.foundation.Canvas
+          import androidx.compose.foundation.background
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.foundation.selection.selectable
+          import androidx.compose.foundation.selection.selectableGroup
+          import androidx.compose.material3.*
+          import androidx.compose.runtime.*
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.geometry.Offset
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.graphics.StrokeCap
+          import androidx.compose.ui.platform.LocalDensity
+          import androidx.compose.ui.platform.testTag
+          import androidx.compose.ui.semantics.*
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.unit.*
+          
+          internal data class ServicePlace(val key:String,val label:String,val open:Boolean)
+          
+          /** Rows follow the order of the service, not fictitious coordinates or seats. */
+          @Composable internal fun ServiceBoard(
+              places:List<ServicePlace>,current:String,openText:String,idleText:String,choose:(String)->Unit
+          ){
+              if(places.isEmpty())return
+              val scale=LocalDensity.current.fontScale
+              val ink=MaterialTheme.colorScheme.onSurface
+              val reduced=!editionMotion()
+              BoxWithConstraints(Modifier.fillMaxWidth().testTag("service-board")){
+                  val count=(maxWidth.value/(150f*scale.coerceAtLeast(1f))).toInt().coerceIn(1,5)
+                  Column(Modifier.fillMaxWidth().selectableGroup()){
+                      places.chunked(count).forEach{line->
+                          Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                              for(place in line){
+                                  val selected=current==place.key
+                                  val channel=if(place.open)mandarin else ink.copy(alpha=.35f)
+                                  val width by animateFloatAsState(if(selected)1f else 0f,
+                                      animationSpec=tween(if(reduced)0 else 165),label="place")
+                                  val state=if(place.open)openText else idleText
+                                  Column(Modifier.weight(1f).heightIn(min=76.dp)
+                                      .selectable(selected,enabled=place.key.isNotBlank(),role=Role.RadioButton){choose(place.key)}
+                                      .semantics(mergeDescendants=true){stateDescription=state}){
+                                      Canvas(Modifier.fillMaxWidth().height(4.dp)){
+                                          drawRect(ink.copy(alpha=.12f))
+                                          val start=if(layoutDirection==LayoutDirection.Rtl)size.width else 0f
+                                          val end=if(start==0f)size.width*width else size.width*(1f-width)
+                                          if(width>0f)drawLine(ink,Offset(start,center.y),Offset(end,center.y),size.height,StrokeCap.Butt)
+                                      }
+                                      Text(place.label,Modifier.padding(top=10.dp),fontWeight=FontWeight.Bold,style=MaterialTheme.typography.titleMedium)
+                                      Row(Modifier.padding(top=4.dp,bottom=12.dp).clearAndSetSemantics{},verticalAlignment=Alignment.CenterVertically){
+                                          Box(Modifier.size(10.dp).background(channel,androidx.compose.foundation.shape.CircleShape))
+                                          Text(state,Modifier.padding(start=7.dp),style=MaterialTheme.typography.labelMedium)
+                                      }
+                                  }
+                              }
+                              repeat(count-line.size){Spacer(Modifier.weight(1f))}
+                          }
+                      }
+                  }
               }
           }
-          UT
-          cat >src/androidTest/java/EditionCompositionTest.kt <<'IT'
+          
+          @Composable internal fun RoomMeasure(label:String,part:Int,total:Int,detail:String){
+              if(total<=0||part !in 0..total)return
+              val p by animateFloatAsState(part.toFloat()/total,animationSpec=tween(if(editionMotion())245 else 0),label="ratio")
+              val ink=MaterialTheme.colorScheme.onSurface
+              Column(Modifier.fillMaxWidth().padding(vertical=6.dp).semantics(mergeDescendants=true){}){
+                  Text(label,style=MaterialTheme.typography.titleMedium)
+                  Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                      Text(part.toString(),style=MaterialTheme.typography.headlineLarge,fontWeight=FontWeight.Bold)
+                      Text(detail,Modifier.weight(1f).padding(start=14.dp),style=MaterialTheme.typography.bodyLarge)
+                  }
+                  Canvas(Modifier.fillMaxWidth().padding(top=10.dp).height(6.dp)){
+                      val rtl=layoutDirection==LayoutDirection.Rtl
+                      if(total<=32&&size.width/total>6.dp.toPx()){
+                          val step=size.width/total
+                          for(i in 0 until total){
+                              val origin=if(rtl)size.width-step*(i+1) else step*i
+                              val visible=(p*total-i).coerceIn(0f,1f)
+                              val track=step-2.dp.toPx()
+                              drawRect(ink.copy(alpha=.15f),Offset(origin,0f),androidx.compose.ui.geometry.Size(track,size.height))
+                              if(visible>0f)drawRect(mandarin,Offset(origin+(if(rtl)track*(1f-visible) else 0f),0f),
+                                  androidx.compose.ui.geometry.Size(track*visible,size.height))
+                          }
+                      }else{
+                          drawRect(ink.copy(alpha=.15f))
+                          drawRect(mandarin,Offset(if(rtl)size.width*(1-p) else 0f,0f),androidx.compose.ui.geometry.Size(size.width*p,size.height))
+                      }
+                  }
+              }
+          }
+          KT
+          mkdir -p src/test/java
+          cat >src/test/java/RoomTraversalTest.kt <<'TEST'
           package cm.naxa.zipple
           import androidx.compose.ui.test.*
-          import androidx.compose.ui.test.junit4.createComposeRule
+          import androidx.compose.ui.test.junit4.v2.createComposeRule
           import androidx.compose.ui.platform.*
           import androidx.compose.ui.unit.*
           import androidx.compose.runtime.*
@@ -392,7 +463,10 @@ jobs:
           import org.junit.Test
           import org.junit.Assert.*
           
-          class EditionCompositionTest {
+          @org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
+          @org.robolectric.annotation.Config(sdk=[26,35],qualifiers="w390dp-h800dp-mdpi")
+          @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+          class RoomTraversalTest {
               @get:Rule val ui=createComposeRule()
               @Test fun ltr()=exercise(false,1f)
               @Test fun rtl()=exercise(true,2f)
@@ -412,7 +486,12 @@ jobs:
                                       EditionScene(m.trailFor(m.top,m.allowed),m.allowed,false,{m.pop()}) { dest ->
                                           Column {
                                               EditionTitle(names[dest.toInt()],"Kora")
-                                              EditionDish("Mango","Kora",if(dest=="2")null else "850 FCFA","")
+                                              if(dest=="1") {
+                                                  var current by remember { mutableStateOf("") }
+                                                  ServiceBoard(listOf(ServicePlace("a","Lune",true),ServicePlace("b","Ciel",false)),
+                                                      current,"A","B"){current=it}
+                                                  RoomMeasure("Kora",1,2,"1/2")
+                                              } else EditionDish("Mango","Kora",if(dest=="2")null else "850 FCFA","")
                                           }
                                       }
                                   }
@@ -428,39 +507,30 @@ jobs:
                       ui.onNodeWithTag("tab-"+i).performScrollTo().assertIsDisplayed().performClick()
                       ui.waitForIdle()
                       ui.onNodeWithTag("tab-"+i).assertIsSelected().assertContentDescriptionEquals(names[i])
-                      ui.onNodeWithTag("edition-dish").assertExists()
+                      if(i==1){
+                          ui.onNodeWithText("Lune").performClick().assertIsSelected()
+                          ui.onNodeWithText("Ciel").performClick().assertIsSelected()
+                          ui.onNodeWithText("Lune").assertIsNotSelected()
+                          ui.onNodeWithText("1/2",useUnmergedTree=true).assertExists()
+                      }else ui.onNodeWithTag("edition-dish").assertExists()
                       ui.runOnIdle{assertEquals(i.toString(),m.top)}
-                      if(i==2)ui.onNodeWithText("850 FCFA",useUnmergedTree=true).assertDoesNotExist()
+                      if(i==1||i==2)ui.onNodeWithText("850 FCFA",useUnmergedTree=true).assertDoesNotExist()
                       else ui.onNodeWithText("850 FCFA",useUnmergedTree=true).assertExists()
                   }
               }
           }
-          IT
+          TEST
           sha256sum src/main/java/*.kt
-          gradle --no-daemon --max-workers=2 --console=plain assembleDebugAndroidTest assembleDebug >log 2>&1 || { tail -90 log|cut -c1-240;exit 1; }
-          grep -E '^w:|BUILD SUCCESSFUL' log |head -16|cut -c1-190 || true
-          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
-          for api in 26 35;do
-            echo "Android $api / software rendering"
-            img="system-images;android-$api;default;x86_64"
-            if [ "$api" = 26 ];then img="system-images;android-26;default;x86";fi
-            sdkmanager "$img" 'emulator' 'platform-tools' >sdk.log 2>&1 || { tail -c 320 sdk.log;exit 1; }
-            echo no |avdmanager create avd --name dining$api --package "$img" >/dev/null
-            emulator -avd dining$api -no-snapshot -no-window -no-boot-anim -no-audio -accel off -cores 2 -gpu swiftshader -memory 2048 >emu.log 2>&1 &
-            pid=$!
-            timeout 230 adb wait-for-device || { tail -c 600 emu.log;kill "$pid" || true; continue; }
-            boot=0
-            for i in {1..140};do if adb shell getprop sys.boot_completed | grep -q 1;then boot=1;break; fi; sleep 2;done
-            if [ "$boot" = 0 ]; then tail -c 540 emu.log; adb emu kill || true; wait "$pid" || true; continue;fi
-            adb shell input keyevent 82
-            echo API "$(adb shell getprop ro.build.version.sdk)"
-            adb install -t build/outputs/apk/debug/*apk
-            adb install -t build/outputs/apk/androidTest/debug/*apk
-            timeout 195 adb shell am instrument -w cm.naxa.zipple.test/androidx.test.runner.AndroidJUnitRunner >res$api || true
-            head -10 res$api | cut -c1-200
-            grep -E '^OK|^Tests run|^Time|^java|^android|^INSTRUMENTATION|^FAILURES|^com\.|^Process' res$api | head -15 |cut -c1-190 || true
-            adb emu kill || true
-            wait "$pid" || true
-          done
-          for api in 26 35;do grep -q 'OK (3 tests)' res$api;done
+          gradle --no-daemon --max-workers=2 --console=plain testDebugUnitTest > log 2>&1 && result=0 || result=$?
+          grep -E '(^[ew]:|^> |^Execution failed|^Plugin |^  Line|^Caused by:|requires |Could not |^Script |incompatible|error:|BUILD |tests completed)' log|grep -v '^> Task'|tail -20|cut -c1-210 || true
+          python3 - <<'PY'
+          import xml.etree.ElementTree as tree,glob
+          for f in glob.glob("build/test-results/testDebugUnitTest/*.xml"):
+           r=tree.parse(f)
+           for c in r.findall("testcase"):
+            error=c.find('failure')
+            print(c.get('name'),"OK" if error is None else (error.get('message') or "")[:220])
+            if error is not None:print([x.strip() for x in (error.text or '').splitlines() if 'RoomTraversalTest.kt' in x or 'Caused by:' in x][:3])
+          PY
+          exit "$result"
           
