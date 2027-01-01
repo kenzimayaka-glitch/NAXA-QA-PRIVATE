@@ -1,4 +1,4 @@
-name: Loyable Android 360 - Synthetic API 35 two core diagnostics
+name: Loyable Android 360 - Synthetic API 35 with device AOT compilation
 on:
   push:
     branches: ['qa/loyable-360-p2-dffc0a0a']
@@ -12,9 +12,9 @@ jobs:
       matrix:
         api: [35]
     runs-on: ubuntu-24.04
-    timeout-minutes: 34
+    timeout-minutes: 42
     steps:
-      - name: Synthetic API 35 two core diagnostics
+      - name: Synthetic API 35 with device AOT compilation
         shell: bash
         run: |
           set -euo pipefail
@@ -239,13 +239,17 @@ jobs:
             adb install -t mobile/build/outputs/apk/debug/*apk
             adb install -t mobile/build/outputs/apk/androidTest/debug/*apk
             adb shell input keyevent 82
+            for package in demo.neutral.test demo.neutral;do
+              timeout 360 adb shell cmd package compile -f -m speed "$package" | tee compiler
+              grep -q '^Success' compiler
+            done
             sleep 25
             timeout 1100 adb shell am instrument -w -e class sample.ProbeTest demo.neutral.test/androidx.test.runner.AndroidJUnitRunner >results || status=$?
             grep -E '^(INSTRUMENTATION_STATUS: (test|class|numtests|current)=|INSTRUMENTATION_CODE:|INSTRUMENTATION_STATUS_CODE:|INSTRUMENTATION_RESULT: shortMsg=|OK \()' results | cut -c1-180 || true
             if ! grep -Fq 'OK (3 tests)' results || [[ "${status:-0}" != "0" ]];then
               grep -E 'Exception|Caused by:|Assertion|Error|sample\.ProbeTest|[[:space:]]at androidx\.' results | head -35 | cut -c1-185 || true
               adb logcat -b crash -d -v brief | grep -E 'FATAL EXCEPTION|Caused by:|androidx\.|demo\.neutral|sample\.|java\.lang\.|Exception' | head -40 | cut -c1-185 || true
-              adb logcat -d -s ActivityManager:E | grep -F 'demo.neutral' | head -6 | cut -c1-130 || true
+              adb logcat -d -s ActivityManager:E | grep -F 'demo.neutral' | head -6 | cut -c1-260 || true
               exit 1
             fi
             adb emu kill
